@@ -121,6 +121,14 @@ async function initPg() {
 async function initDb() {
   if (USE_PG) await initPg(); else loadDb();
 }
+// Lazy, shared database initialization. Standalone mode initializes before
+// listening; serverless mode (Vercel) initializes on the first API request,
+// so merely importing this module never touches the database or the disk.
+let dbInitPromise = null;
+function ensureDb() {
+  if (!dbInitPromise) dbInitPromise = initDb();
+  return dbInitPromise;
+}
 let saveQueued = false;
 function saveDb() {
   if (USE_PG) { pgPersistSoon(); return; }
@@ -657,27 +665,45 @@ function serveStatic(req, res, url) {
   res.end(fs.readFileSync(file));
 }
 
-const server = http.createServer(async (req, res) => {
+async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   try {
-    if (url.pathname.startsWith('/api/')) await api(req, res, url);
-    else serveStatic(req, res, url);
+    if (url.pathname.startsWith('/api/')) {
+      await ensureDb();
+      await api(req, res, url);
+      if (USE_PG) {
+        // Mutations queue their PostgreSQL write via setImmediate; on a
+        // serverless platform the instance may freeze as soon as the
+        // response ends, so let the queued write land before returning.
+        await new Promise(r => setImmediate(r));
+        await pgSaveChain;
+      }
+    } else serveStatic(req, res, url);
   } catch (e) {
     console.error(e);
     if (!res.headersSent) err(res, 500, 'সার্ভারে সমস্যা হয়েছে।');
   }
-});
-initDb().then(() => {
-  server.listen(PORT, '0.0.0.0', () =>
-    console.log(`মাদ্রাসা ম্যানেজমেন্ট চলছে: http://localhost:${PORT}${USE_PG ? ' (PostgreSQL)' : ''}`));
-}).catch(e => {
-  console.error('ডেটাবেসে যুক্ত হতে সমস্যা হয়েছে / Could not connect to the database:', e.message);
-  process.exit(1);
-});
-// On shutdown (e.g. Render redeploy/sleep), let any queued Postgres write land.
-for (const sig of ['SIGTERM', 'SIGINT']) {
-  process.on(sig, () => {
-    if (USE_PG) pgSaveChain.then(() => process.exit(0), () => process.exit(0));
-    else process.exit(0);
+}
+
+// Serverless entry point: api/index.js re-exports this handler for Vercel.
+// Importing this module has no side effects (no port, no database, no disk).
+module.exports = handler;
+
+// Standalone mode (`npm start` — Render, VPS, Docker): listen as before.
+if (require.main === module) {
+  const server = http.createServer(handler);
+  ensureDb().then(() => {
+    server.listen(PORT, '0.0.0.0', () =>
+      console.log(`মাদ্রাসা ম্যানেজমেন্ট চলছে: http://localhost:${PORT}${USE_PG ? ' (PostgreSQL)' : ''}`));
+  }).catch(e => {
+    console.error('ডেটাবেসে যুক্ত হতে সমস্যা হয়েছে / Could not connect to the database:', e.message);
+    process.exit(1);
   });
+  // On shutdown (e.g. Render redeploy/sleep), let any queued Postgres write land.
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+      if (USE_PG) pgSaveChain.then(() => process.exit(0), () => process.exit(0));
+      else process.exit(0);
+    });
+  }
 }
