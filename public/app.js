@@ -10,6 +10,22 @@ const MONTHS_BN = ['জানুয়ারি','ফেব্রুয়ার
 const monthLabel = m => { const [y, mo] = m.split('-'); return MONTHS_BN[Number(mo) - 1] + ' ' + bn(y); };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// ---------------- icons (inline SVG, one stroke style) ----------------
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V9.8"/><path d="M9.5 21.5v-6h5v6"/>',
+  book: '<path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
+  wallet: '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>',
+  menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M8 17v-6"/><path d="M13 17V7"/><path d="M18 17v-9"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  mosque: '<path d="M12 5V3"/><path d="M6 21v-6.2C6 10.6 9 9.2 12 5.8c3 3.4 6 4.8 6 9V21"/><path d="M3 21v-9"/><path d="M21 21v-9"/><path d="M1.8 12h2.4"/><path d="M19.8 12h2.4"/><path d="M10 21v-3.4a2 2 0 0 1 4 0V21"/><path d="M3.5 21h17"/>'
+};
+const icon = (name, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+
 let state = { user: null, tab: 'home', classId: null, attDate: todayStr(), attClassId: null, feeMonth: monthStr(), feeFilter: 'due', reportMonth: monthStr() };
 
 async function api(path, opts = {}) {
@@ -33,7 +49,7 @@ function authScreen(mode, data = {}) {
   app.innerHTML = `
   <div class="topbar"><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">হাজিরা • বেতন • ভর্তি • রিপোর্ট</div></div>
   <div class="auth-wrap">
-    <div class="logo-badge">🕌</div>
+    <div class="logo-badge">${icon('mosque', 40)}</div>
     ${mode === 'login' ? `
       <h2 class="center" style="margin-bottom:14px">লগইন করুন</h2>
       <label>মোবাইল নম্বর বা Gmail</label><input id="li-id" inputmode="email" placeholder="01XXXXXXXXX বা example@gmail.com">
@@ -106,7 +122,7 @@ function authScreen(mode, data = {}) {
 
 // ---------------- main layout ----------------
 const TABS = [
-  ['home', '🏠', 'হোম'], ['classes', '📚', 'শ্রেণি'], ['attendance', '✅', 'হাজিরা'], ['fees', '💰', 'বেতন'], ['more', '☰', 'আরও']
+  ['home', 'home', 'হোম'], ['classes', 'book', 'শ্রেণি'], ['attendance', 'clipboard', 'হাজিরা'], ['fees', 'wallet', 'বেতন'], ['more', 'menu', 'আরও']
 ];
 function mainScreen() {
   renderTab();
@@ -119,7 +135,7 @@ function shell(content) {
     <div class="sub">${esc(u.name)} • ${u.role === 'admin' ? 'প্রধান পরিচালক' : esc(u.designation || 'শিক্ষক')}</div>
   </div>
   <div class="wrap" id="tab-content">${content}</div>
-  <nav class="bottomnav">${TABS.map(([k, ic, label]) => `<button data-tab="${k}" class="${state.tab === k ? 'active' : ''}"><span class="ic">${ic}</span>${label}</button>`).join('')}</nav>`;
+  <nav class="bottomnav">${TABS.map(([k, ic, label]) => `<button data-tab="${k}" class="${state.tab === k ? 'active' : ''}"><span class="ic">${icon(ic)}</span>${label}</button>`).join('')}</nav>`;
   document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; state.classId = null; renderTab(); });
 }
 async function renderTab() {
@@ -141,25 +157,25 @@ async function tabHome() {
   state.settingsName = j.settings.name || '';
   const f = j.fees;
   shell(`
-    ${j.settings.name ? '' : '<div class="card"><h3>স্বাগতম! 🎉</h3><p class="muted">প্রথমে "আরও" ট্যাবে গিয়ে মাদ্রাসার নাম বসান, তারপর শ্রেণি তৈরি করে শিক্ষার্থী ভর্তি করুন।</p></div>'}
+    ${j.settings.name ? '' : '<div class="card"><h3>স্বাগতম!</h3><p class="muted">প্রথমে "আরও" ট্যাবে গিয়ে মাদ্রাসার নাম বসান, তারপর শ্রেণি তৈরি করে শিক্ষার্থী ভর্তি করুন।</p></div>'}
     <div class="card">
-      <div class="row"><h3>এ মাসের বেতন আদায় (${esc(monthLabel(monthStr()))})</h3><span class="chip purple">${bn(f.percent)}%</span></div>
+      <div class="row"><h3 class="with-ic"><span class="ic-chip gold">${icon('wallet', 20)}</span>এ মাসের বেতন আদায় (${esc(monthLabel(monthStr()))})</h3><span class="chip purple">${bn(f.percent)}%</span></div>
       <div class="big-num">${money(f.collected)}</div>
       <div class="progress"><div style="width:${f.percent}%"></div></div>
       <p class="muted mt">মোট বিল ${money(f.billed)} • বকেয়া ${money(f.dueAmount)} • ${bn(f.dueCount)} জন</p>
     </div>
     <div class="grid2">
-      <div class="card center"><div class="big-num">${bn(j.classCount)}</div><p class="muted">মোট শ্রেণি</p></div>
-      <div class="card center"><div class="big-num">${bn(j.studentCount)}</div><p class="muted">মোট শিক্ষার্থী</p></div>
+      <div class="card center stat"><span class="ic-chip lg">${icon('book', 22)}</span><div class="big-num">${bn(j.classCount)}</div><p class="muted">মোট শ্রেণি</p></div>
+      <div class="card center stat"><span class="ic-chip lg gold">${icon('users', 22)}</span><div class="big-num">${bn(j.studentCount)}</div><p class="muted">মোট শিক্ষার্থী</p></div>
     </div>
     <div class="card">
-      <div class="row"><h3>আজকের হাজিরা</h3><span class="chip ${j.attendanceClassesDone === j.attendanceClassesTotal && j.attendanceClassesTotal > 0 ? 'green' : 'orange'}">${bn(j.attendanceClassesDone)}/${bn(j.attendanceClassesTotal)} শ্রেণি</span></div>
+      <div class="row"><h3 class="with-ic"><span class="ic-chip green">${icon('calendar', 20)}</span>আজকের হাজিরা</h3><span class="chip ${j.attendanceClassesDone === j.attendanceClassesTotal && j.attendanceClassesTotal > 0 ? 'green' : 'orange'}">${bn(j.attendanceClassesDone)}/${bn(j.attendanceClassesTotal)} শ্রেণি</span></div>
       <p class="muted">${j.attendanceClassesDone === j.attendanceClassesTotal && j.attendanceClassesTotal > 0 ? 'সব শ্রেণির হাজিরা নেওয়া হয়েছে।' : 'যেসব শ্রেণির হাজিরা বাকি, "হাজিরা" ট্যাব থেকে নিন।'}</p>
     </div>
     <div class="card"><h3>দ্রুত কাজ</h3>
       <div class="grid2 mt">
-        <button class="btn ghost" id="q-att">হাজিরা নিন</button>
-        <button class="btn ghost" id="q-admit">নতুন ভর্তি</button>
+        <button class="btn ghost" id="q-att">${icon('clipboard', 18)}হাজিরা নিন</button>
+        <button class="btn ghost" id="q-admit">${icon('userPlus', 18)}নতুন ভর্তি</button>
       </div>
     </div>`);
   $('#q-att').onclick = () => { state.tab = 'attendance'; renderTab(); };
@@ -174,7 +190,7 @@ async function tabClasses() {
     ${j.classes.length === 0 ? '<div class="card center"><p class="muted">এখনো কোনো শ্রেণি তৈরি হয়নি।</p></div>' : ''}
     ${j.classes.map(c => `
       <div class="card" data-cls="${c.id}" style="cursor:pointer">
-        <div class="row"><h3>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3><span class="chip purple">${bn(c.studentCount)} শিক্ষার্থী</span></div>
+        <div class="row"><h3 class="with-ic"><span class="ic-chip sm">${icon('book', 17)}</span>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3><span class="chip purple">${bn(c.studentCount)} শিক্ষার্থী</span></div>
         <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
       </div>`).join('')}
     ${isAdmin ? '<button class="fab" id="cls-add">+ নতুন শ্রেণি</button>' : ''}`);
@@ -223,7 +239,7 @@ async function tabClassDetail(classId) {
   shell(`
     <button class="btn ghost small mb" id="cd-back">← সব শ্রেণি</button>
     <div class="card">
-      <div class="row"><h3>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3>${isAdmin ? '<button class="btn small" id="cd-edit">সম্পাদনা</button>' : ''}</div>
+      <div class="row"><h3 class="with-ic"><span class="ic-chip sm">${icon('book', 17)}</span>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3>${isAdmin ? '<button class="btn small" id="cd-edit">সম্পাদনা</button>' : ''}</div>
       <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
     </div>
     <div class="card">
@@ -355,17 +371,17 @@ async function tabMore() {
   shell(`
     <div class="card"><div class="row"><div><b>${esc(u.name)}</b><div class="muted">${esc(u.identifier)} • ${u.role === 'admin' ? 'প্রধান পরিচালক' : esc(u.designation || 'শিক্ষক')}</div></div><span class="chip purple">${u.role === 'admin' ? 'অ্যাডমিন' : 'শিক্ষক'}</span></div></div>
     ${isAdmin ? `
-    <div class="card"><h3>প্রতিষ্ঠানের তথ্য</h3>
+    <div class="card"><h3 class="with-ic"><span class="ic-chip">${icon('mosque', 20)}</span>প্রতিষ্ঠানের তথ্য</h3>
       <label>মাদ্রাসার নাম</label><input id="st-name" value="${esc(sj.settings.name)}" placeholder="মাদ্রাসার নাম">
       <label>ধরন</label><input id="st-type" value="${esc(sj.settings.type)}" placeholder="ইবতেদায়ি / দাখিল / হাফেজি">
       <label>ঠিকানা</label><input id="st-address" value="${esc(sj.settings.address)}" placeholder="ঠিকানা">
       <button class="btn mt" id="st-save">সংরক্ষণ করুন</button></div>
-    <div class="card"><div class="row"><h3>শিক্ষক ব্যবস্থাপনা</h3><button class="btn small" id="tc-add">+ নতুন শিক্ষক</button></div><div id="tc-list"><p class="muted mt">লোড হচ্ছে…</p></div></div>` : `
+    <div class="card"><div class="row"><h3 class="with-ic"><span class="ic-chip">${icon('users', 20)}</span>শিক্ষক ব্যবস্থাপনা</h3><button class="btn small" id="tc-add">+ নতুন শিক্ষক</button></div><div id="tc-list"><p class="muted mt">লোড হচ্ছে…</p></div></div>` : `
     <div class="card"><h3>${esc(sj.settings.name || 'মাদ্রাসা')}</h3><p class="muted">${esc(sj.settings.address || '')}</p></div>`}
-    <div class="card"><h3>মাসিক রিপোর্ট</h3>
+    <div class="card"><h3 class="with-ic"><span class="ic-chip">${icon('chart', 20)}</span>মাসিক রিপোর্ট</h3>
       <label>মাস</label><input type="month" id="rp-month" value="${state.reportMonth}">
       <div id="rp-body" class="mt"><p class="muted">লোড হচ্ছে…</p></div></div>
-    <div class="card"><h3>পাসওয়ার্ড বদলান</h3>
+    <div class="card"><h3 class="with-ic"><span class="ic-chip">${icon('lock', 20)}</span>পাসওয়ার্ড বদলান</h3>
       <label>বর্তমান পাসওয়ার্ড</label><input id="cp-cur" type="password">
       <label>নতুন পাসওয়ার্ড</label><input id="cp-new" type="password">
       <div id="cp-err"></div>
