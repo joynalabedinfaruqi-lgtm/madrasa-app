@@ -1,0 +1,449 @@
+'use strict';
+const $ = sel => document.querySelector(sel);
+const app = $('#app');
+const BN = '০১২৩৪৫৬৭৮৯';
+const bn = n => String(n == null ? '' : n).replace(/\d/g, d => BN[d]);
+const money = n => '৳' + bn(Number(n || 0).toLocaleString('en-IN'));
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const monthStr = () => todayStr().slice(0, 7);
+const MONTHS_BN = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+const monthLabel = m => { const [y, mo] = m.split('-'); return MONTHS_BN[Number(mo) - 1] + ' ' + bn(y); };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let state = { user: null, tab: 'home', classId: null, attDate: todayStr(), attClassId: null, feeMonth: monthStr(), feeFilter: 'due', reportMonth: monthStr() };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const j = await r.json().catch(() => ({ ok: false, error: 'সার্ভার থেকে উত্তর পাওয়া যায়নি।' }));
+  if (!j.ok) throw new Error(j.error || 'সমস্যা হয়েছে।');
+  return j;
+}
+function toast(msg, ok = true) {
+  const d = document.createElement('div');
+  d.className = ok ? 'okmsg' : 'err';
+  d.style.cssText = 'position:fixed;left:14px;right:14px;bottom:88px;z-index:99;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.2)';
+  d.textContent = msg;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 3200);
+}
+
+// ---------------- auth screens ----------------
+function authScreen(mode, data = {}) {
+  const hasAccount = data.hasAccount;
+  app.innerHTML = `
+  <div class="topbar"><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">হাজিরা • বেতন • ভর্তি • রিপোর্ট</div></div>
+  <div class="auth-wrap">
+    <div class="logo-badge">🕌</div>
+    ${mode === 'login' ? `
+      <h2 class="center" style="margin-bottom:14px">লগইন করুন</h2>
+      <label>মোবাইল নম্বর বা Gmail</label><input id="li-id" inputmode="email" placeholder="01XXXXXXXXX বা example@gmail.com">
+      <label>পাসওয়ার্ড</label><input id="li-pass" type="password" placeholder="পাসওয়ার্ড">
+      <div id="li-err"></div>
+      <button class="btn mt" id="li-btn">লগইন</button>
+      <p class="center mt"><a href="#" id="li-forgot">পাসওয়ার্ড ভুলে গেছেন?</a></p>
+      ${!hasAccount ? '<p class="center mt muted">এখনো কোনো অ্যাকাউন্ট নেই — <a href="#" id="li-reg">প্রথম অ্যাকাউন্ট (প্রধান পরিচালক) তৈরি করুন</a></p>' : ''}
+    ` : mode === 'register' ? `
+      <h2 class="center" style="margin-bottom:14px">প্রধান পরিচালকের অ্যাকাউন্ট</h2>
+      <p class="muted center">এই প্রথম অ্যাকাউন্টটাই হবে প্রধান পরিচালক (অ্যাডমিন)। এরপর সব শিক্ষক অ্যাকাউন্ট তিনিই তৈরি করবেন।</p>
+      <label>আপনার নাম</label><input id="rg-name" placeholder="নাম">
+      <label>মোবাইল নম্বর বা Gmail</label><input id="rg-id" placeholder="01XXXXXXXXX বা example@gmail.com">
+      <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="rg-pass" type="password" placeholder="পাসওয়ার্ড">
+      <div id="rg-err"></div>
+      <button class="btn mt" id="rg-btn">অ্যাকাউন্ট তৈরি করুন</button>
+      <p class="center mt"><a href="#" id="rg-back">লগইনে ফিরুন</a></p>
+    ` : `
+      <h2 class="center" style="margin-bottom:14px">পাসওয়ার্ড ফেরত আনুন</h2>
+      <label>মোবাইল নম্বর বা Gmail</label><input id="rs-id" placeholder="01XXXXXXXXX বা example@gmail.com">
+      <div id="rs-msg"></div>
+      <button class="btn mt" id="rs-send">রিকভারি কোড পাঠান</button>
+      <div id="rs-step2" style="display:none">
+        <label>৬ ডিজিটের কোড</label><input id="rs-code" inputmode="numeric" placeholder="কোড">
+        <label>নতুন পাসওয়ার্ড</label><input id="rs-pass" type="password" placeholder="নতুন পাসওয়ার্ড">
+        <button class="btn gold mt" id="rs-btn">নতুন পাসওয়ার্ড বসান</button>
+      </div>
+      <p class="center mt"><a href="#" id="rs-back">লগইনে ফিরুন</a></p>
+    `}
+  </div>`;
+  const errBox = id => { const e = $(id); return m => { e.innerHTML = `<div class="err">${esc(m)}</div>`; }; };
+  if (mode === 'login') {
+    $('#li-btn').onclick = async () => {
+      try {
+        const j = await api('/api/auth/login', { method: 'POST', body: { identifier: $('#li-id').value, password: $('#li-pass').value } });
+        state.user = j.user; mainScreen();
+      } catch (e) { errBox('#li-err')(e.message); }
+    };
+    $('#li-forgot').onclick = e => { e.preventDefault(); authScreen('reset', data); };
+    const reg = $('#li-reg'); if (reg) reg.onclick = e => { e.preventDefault(); authScreen('register', data); };
+  } else if (mode === 'register') {
+    $('#rg-btn').onclick = async () => {
+      try {
+        const j = await api('/api/auth/register', { method: 'POST', body: { name: $('#rg-name').value, identifier: $('#rg-id').value, password: $('#rg-pass').value } });
+        state.user = j.user; mainScreen();
+      } catch (e) { errBox('#rg-err')(e.message); }
+    };
+    $('#rg-back').onclick = e => { e.preventDefault(); authScreen('login', data); };
+  } else {
+    $('#rs-send').onclick = async () => {
+      const box = $('#rs-msg');
+      try {
+        const j = await api('/api/auth/request-reset', { method: 'POST', body: { identifier: $('#rs-id').value } });
+        if (j.status === 'sent') { box.innerHTML = '<div class="okmsg">আপনার Gmail-এ ৬ ডিজিটের কোড পাঠানো হয়েছে। ১০ মিনিটের মধ্যে কোডটি বসান।</div>'; $('#rs-step2').style.display = 'block'; }
+        else if (j.status === 'sms_unavailable') box.innerHTML = '<div class="err">মোবাইল নম্বরে SMS পাঠানোর ব্যবস্থা এখনো চালু হয়নি — SMS গেটওয়ে যুক্ত হলে এটি চালু হবে। Gmail দিয়ে খোলা অ্যাকাউন্টে ইমেইল কোড পাঠানো যায়।</div>';
+        else if (j.status === 'smtp_not_configured') box.innerHTML = '<div class="err">ইমেইল পাঠানোর ব্যবস্থা (SMTP) এখনো সার্ভারে সেট করা হয়নি। সার্ভারের .env ফাইলে Gmail SMTP তথ্য বসালে রিকভারি কোড পাঠানো যাবে।</div>';
+        else if (j.status === 'send_failed') box.innerHTML = '<div class="err">ইমেইল পাঠাতে সমস্যা হয়েছে। SMTP তথ্য ঠিক আছে কিনা দেখুন।</div>';
+        else box.innerHTML = '<div class="err">এই মোবাইল/Gmail দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।</div>';
+      } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    };
+    $('#rs-btn').onclick = async () => {
+      try {
+        const j = await api('/api/auth/reset', { method: 'POST', body: { identifier: $('#rs-id').value, code: $('#rs-code').value, newPassword: $('#rs-pass').value } });
+        state.user = j.user; toast('নতুন পাসওয়ার্ড বসানো হয়েছে'); mainScreen();
+      } catch (e) { $('#rs-msg').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    };
+    $('#rs-back').onclick = e => { e.preventDefault(); authScreen('login', data); };
+  }
+}
+
+// ---------------- main layout ----------------
+const TABS = [
+  ['home', '🏠', 'হোম'], ['classes', '📚', 'শ্রেণি'], ['attendance', '✅', 'হাজিরা'], ['fees', '💰', 'বেতন'], ['more', '☰', 'আরও']
+];
+function mainScreen() {
+  renderTab();
+}
+function shell(content) {
+  const u = state.user;
+  app.innerHTML = `
+  <div class="topbar">
+    <h1>${esc(state.settingsName || 'মাদ্রাসা ম্যানেজমেন্ট')}</h1>
+    <div class="sub">${esc(u.name)} • ${u.role === 'admin' ? 'প্রধান পরিচালক' : esc(u.designation || 'শিক্ষক')}</div>
+  </div>
+  <div class="wrap" id="tab-content">${content}</div>
+  <nav class="bottomnav">${TABS.map(([k, ic, label]) => `<button data-tab="${k}" class="${state.tab === k ? 'active' : ''}"><span class="ic">${ic}</span>${label}</button>`).join('')}</nav>`;
+  document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; state.classId = null; renderTab(); });
+}
+async function renderTab() {
+  try {
+    if (state.tab === 'home') await tabHome();
+    else if (state.tab === 'classes') await (state.classId ? tabClassDetail(state.classId) : tabClasses());
+    else if (state.tab === 'attendance') await tabAttendance();
+    else if (state.tab === 'fees') await tabFees();
+    else if (state.tab === 'more') await tabMore();
+  } catch (e) {
+    if (/লগইন সেশন/.test(e.message)) { state.user = null; boot(); }
+    else toast(e.message, false);
+  }
+}
+
+// ---------------- home ----------------
+async function tabHome() {
+  const j = await api(`/api/dashboard?month=${monthStr()}&today=${todayStr()}`);
+  state.settingsName = j.settings.name || '';
+  const f = j.fees;
+  shell(`
+    ${j.settings.name ? '' : '<div class="card"><h3>স্বাগতম! 🎉</h3><p class="muted">প্রথমে "আরও" ট্যাবে গিয়ে মাদ্রাসার নাম বসান, তারপর শ্রেণি তৈরি করে শিক্ষার্থী ভর্তি করুন।</p></div>'}
+    <div class="card">
+      <div class="row"><h3>এ মাসের বেতন আদায় (${esc(monthLabel(monthStr()))})</h3><span class="chip purple">${bn(f.percent)}%</span></div>
+      <div class="big-num">${money(f.collected)}</div>
+      <div class="progress"><div style="width:${f.percent}%"></div></div>
+      <p class="muted mt">মোট বিল ${money(f.billed)} • বকেয়া ${money(f.dueAmount)} • ${bn(f.dueCount)} জন</p>
+    </div>
+    <div class="grid2">
+      <div class="card center"><div class="big-num">${bn(j.classCount)}</div><p class="muted">মোট শ্রেণি</p></div>
+      <div class="card center"><div class="big-num">${bn(j.studentCount)}</div><p class="muted">মোট শিক্ষার্থী</p></div>
+    </div>
+    <div class="card">
+      <div class="row"><h3>আজকের হাজিরা</h3><span class="chip ${j.attendanceClassesDone === j.attendanceClassesTotal && j.attendanceClassesTotal > 0 ? 'green' : 'orange'}">${bn(j.attendanceClassesDone)}/${bn(j.attendanceClassesTotal)} শ্রেণি</span></div>
+      <p class="muted">${j.attendanceClassesDone === j.attendanceClassesTotal && j.attendanceClassesTotal > 0 ? 'সব শ্রেণির হাজিরা নেওয়া হয়েছে।' : 'যেসব শ্রেণির হাজিরা বাকি, "হাজিরা" ট্যাব থেকে নিন।'}</p>
+    </div>
+    <div class="card"><h3>দ্রুত কাজ</h3>
+      <div class="grid2 mt">
+        <button class="btn ghost" id="q-att">হাজিরা নিন</button>
+        <button class="btn ghost" id="q-admit">নতুন ভর্তি</button>
+      </div>
+    </div>`);
+  $('#q-att').onclick = () => { state.tab = 'attendance'; renderTab(); };
+  $('#q-admit').onclick = () => { state.tab = 'classes'; renderTab(); toast('যে শ্রেণিতে ভর্তি করবেন, সেই শ্রেণিতে ঢুকে "নতুন শিক্ষার্থী" চাপুন।'); };
+}
+
+// ---------------- classes ----------------
+async function tabClasses() {
+  const j = await api('/api/classes');
+  const isAdmin = state.user.role === 'admin';
+  shell(`
+    ${j.classes.length === 0 ? '<div class="card center"><p class="muted">এখনো কোনো শ্রেণি তৈরি হয়নি।</p></div>' : ''}
+    ${j.classes.map(c => `
+      <div class="card" data-cls="${c.id}" style="cursor:pointer">
+        <div class="row"><h3>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3><span class="chip purple">${bn(c.studentCount)} শিক্ষার্থী</span></div>
+        <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
+      </div>`).join('')}
+    ${isAdmin ? '<button class="fab" id="cls-add">+ নতুন শ্রেণি</button>' : ''}`);
+  document.querySelectorAll('[data-cls]').forEach(el => el.onclick = () => { state.classId = el.dataset.cls; renderTab(); });
+  if (isAdmin) $('#cls-add').onclick = () => classForm();
+}
+async function teacherOptions(selected) {
+  if (state.user.role !== 'admin') return '';
+  const j = await api('/api/teachers');
+  return `<label>দায়িত্বপ্রাপ্ত শিক্ষক</label><select id="cf-teacher"><option value="">— কেউ না —</option>${j.teachers.map(t => `<option value="${t.id}" ${t.id === selected ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
+}
+async function classForm(c) {
+  const tSel = await teacherOptions(c && c.teacherAccountId);
+  openModal(`
+    <h3>${c ? 'শ্রেণি সম্পাদনা' : 'নতুন শ্রেণি'}</h3>
+    <label>শ্রেণির নাম</label><input id="cf-name" value="${esc(c?.name || '')}" placeholder="যেমন: প্রথম শ্রেণি">
+    <label>বিভাগ/শাখা</label><input id="cf-section" value="${esc(c?.section || '')}" placeholder="ঐচ্ছিক">
+    <label>শিফট</label><input id="cf-shift" value="${esc(c?.shift || '')}" placeholder="সকাল / দিন">
+    <label>সময়</label><input id="cf-time" value="${esc(c?.time || '')}" placeholder="সকাল ৮:০০">
+    <label>মাসিক বেতন (টাকা)</label><input id="cf-fee" type="number" value="${c ? c.monthlyFee : ''}" placeholder="২৫০">
+    <label>আসন সংখ্যা</label><input id="cf-cap" type="number" value="${c ? c.capacity : ''}" placeholder="ঐচ্ছিক">
+    ${tSel}
+    <div id="cf-err"></div>
+    <button class="btn mt" id="cf-save">${c ? 'সংরক্ষণ করুন' : 'শ্রেণি তৈরি করুন'}</button>
+    ${c ? '<button class="btn danger mt" id="cf-del">শ্রেণি মুছে ফেলুন</button>' : ''}
+    <button class="btn ghost mt" onclick="closeModal()">বন্ধ করুন</button>`);
+  $('#cf-save').onclick = async () => {
+    const body = { name: $('#cf-name').value, section: $('#cf-section').value, shift: $('#cf-shift').value, time: $('#cf-time').value, monthlyFee: $('#cf-fee').value, capacity: $('#cf-cap').value, teacherAccountId: $('#cf-teacher') ? $('#cf-teacher').value || null : undefined };
+    try {
+      if (c) await api('/api/classes/' + c.id, { method: 'PUT', body }); else await api('/api/classes', { method: 'POST', body });
+      closeModal(); toast('সংরক্ষণ হয়েছে'); renderTab();
+    } catch (e) { $('#cf-err').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+  if (c) $('#cf-del').onclick = async () => {
+    if (!confirm('এই শ্রেণি মুছলে তার সব শিক্ষার্থী, হাজিরা ও বেতনের তথ্যও মুছে যাবে। নিশ্চিত?')) return;
+    await api('/api/classes/' + c.id, { method: 'DELETE' });
+    state.classId = null; closeModal(); toast('শ্রেণি মোছা হয়েছে'); renderTab();
+  };
+}
+async function tabClassDetail(classId) {
+  const cj = await api('/api/classes');
+  const c = cj.classes.find(x => x.id === classId);
+  if (!c) { state.classId = null; return tabClasses(); }
+  const sj = await api('/api/students?classId=' + classId);
+  const isAdmin = state.user.role === 'admin';
+  shell(`
+    <button class="btn ghost small mb" id="cd-back">← সব শ্রেণি</button>
+    <div class="card">
+      <div class="row"><h3>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3>${isAdmin ? '<button class="btn small" id="cd-edit">সম্পাদনা</button>' : ''}</div>
+      <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
+    </div>
+    <div class="card">
+      <h3>শিক্ষার্থী (${bn(sj.students.length)} জন)</h3>
+      ${sj.students.length === 0 ? '<p class="muted mt">এই শ্রেণিতে এখনো শিক্ষার্থী নেই।</p>' : sj.students.map(s => `
+        <div class="list-item"><div><b>${esc(s.name)}</b><div class="muted">${esc(s.guardian || '')}${s.phone ? ' • ' + esc(s.phone) : ''} • বেতন ${money(s.monthlyFeeOverride != null ? s.monthlyFeeOverride : c.monthlyFee)}</div></div>
+        <button class="btn ghost small" data-stu="${s.id}">বদলান</button></div>`).join('')}
+    </div>
+    <button class="fab" id="cd-add">+ নতুন শিক্ষার্থী</button>`);
+  $('#cd-back').onclick = () => { state.classId = null; renderTab(); };
+  if (isAdmin) $('#cd-edit').onclick = () => classForm(c);
+  $('#cd-add').onclick = () => studentForm(classId);
+  document.querySelectorAll('[data-stu]').forEach(b => b.onclick = () => {
+    const s = sj.students.find(x => x.id === b.dataset.stu);
+    studentForm(classId, s, c);
+  });
+}
+function studentForm(classId, s, cls) {
+  openModal(`
+    <h3>${s ? 'শিক্ষার্থী সম্পাদনা' : 'নতুন ভর্তি'}</h3>
+    <label>শিক্ষার্থীর নাম</label><input id="sf-name" value="${esc(s?.name || '')}" placeholder="নাম">
+    <label>অভিভাবকের নাম</label><input id="sf-guardian" value="${esc(s?.guardian || '')}" placeholder="অভিভাবক">
+    <label>মোবাইল নম্বর</label><input id="sf-phone" value="${esc(s?.phone || '')}" placeholder="01XXXXXXXXX">
+    <label>মাসিক বেতন (খালি রাখলে শ্রেণির বেতন)</label><input id="sf-fee" type="number" value="${s && s.monthlyFeeOverride != null ? s.monthlyFeeOverride : ''}" placeholder="${cls ? cls.monthlyFee : ''}">
+    <div id="sf-err"></div>
+    <button class="btn mt" id="sf-save">${s ? 'সংরক্ষণ করুন' : 'ভর্তি করুন'}</button>
+    ${s ? '<button class="btn danger mt" id="sf-del">শিক্ষার্থী মুছে ফেলুন</button>' : ''}
+    <button class="btn ghost mt" onclick="closeModal()">বন্ধ করুন</button>`);
+  $('#sf-save').onclick = async () => {
+    const body = { name: $('#sf-name').value, guardian: $('#sf-guardian').value, phone: $('#sf-phone').value, classId, monthlyFeeOverride: $('#sf-fee').value };
+    try {
+      if (s) await api('/api/students/' + s.id, { method: 'PUT', body }); else await api('/api/students', { method: 'POST', body });
+      closeModal(); toast('সংরক্ষণ হয়েছে'); renderTab();
+    } catch (e) { $('#sf-err').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+  if (s) $('#sf-del').onclick = async () => {
+    if (!confirm('এই শিক্ষার্থীর সব তথ্য (হাজিরা ও বেতনসহ) মুছে যাবে। নিশ্চিত?')) return;
+    await api('/api/students/' + s.id, { method: 'DELETE' });
+    closeModal(); toast('মোছা হয়েছে'); renderTab();
+  };
+}
+
+// ---------------- attendance ----------------
+async function tabAttendance() {
+  const cj = await api('/api/classes');
+  if (!state.attClassId || !cj.classes.some(c => c.id === state.attClassId)) state.attClassId = cj.classes[0]?.id || null;
+  const bj = await api('/api/attendance/board?date=' + state.attDate);
+  let rosterHtml = '<div class="card center"><p class="muted">আগে একটি শ্রেণি বেছে নিন।</p></div>';
+  let roster = [];
+  if (state.attClassId) {
+    const rj = await api(`/api/attendance?classId=${state.attClassId}&date=${state.attDate}`);
+    roster = rj.roster;
+    rosterHtml = `<div class="card"><h3>হাজিরা — ${esc((cj.classes.find(c => c.id === state.attClassId) || {}).name || '')} ${rj.taken ? '<span class="chip green">নেওয়া হয়েছে</span>' : ''}</h3>
+      ${roster.length === 0 ? '<p class="muted mt">এই শ্রেণিতে শিক্ষার্থী নেই।</p>' : roster.map(s => `
+      <div class="list-item"><b>${esc(s.name)}</b>
+        <span class="att-btns" data-row="${s.id}">
+          <button data-v="present" class="${s.status === 'present' ? 'on-p' : ''}">উপস্থিত</button>
+          <button data-v="absent" class="${s.status === 'absent' ? 'on-a' : ''}">অনুপস্থিত</button>
+          <button data-v="leave" class="${s.status === 'leave' ? 'on-l' : ''}">ছুটি</button>
+        </span></div>`).join('')}
+      ${roster.length ? '<button class="btn mt" id="att-save">হাজিরা সংরক্ষণ করুন</button>' : ''}</div>`;
+  }
+  shell(`
+    <div class="card"><label style="margin-top:0">তারিখ</label><input type="date" id="att-date" value="${state.attDate}">
+      <div class="mt">${bj.board.map(b => `<div class="list-item"><span>${esc(b.name)}</span>${b.taken ? `<span class="chip green">✓ উপস্থিত ${bn(b.present)} • অনুপস্থিত ${bn(b.absent)}</span>` : '<span class="chip orange">বাকি</span>'}</div>`).join('') || '<p class="muted">কোনো শ্রেণি নেই।</p>'}</div>
+    </div>
+    <div class="seg">${cj.classes.map(c => `<button data-ac="${c.id}" class="${c.id === state.attClassId ? 'active' : ''}">${esc(c.name)}</button>`).join('')}</div>
+    ${rosterHtml}`);
+  $('#att-date').onchange = e => { state.attDate = e.target.value; renderTab(); };
+  document.querySelectorAll('[data-ac]').forEach(b => b.onclick = () => { state.attClassId = b.dataset.ac; renderTab(); });
+  document.querySelectorAll('.att-btns button').forEach(b => b.onclick = () => {
+    const row = b.closest('.att-btns');
+    row.querySelectorAll('button').forEach(x => x.className = '');
+    b.className = b.dataset.v === 'present' ? 'on-p' : b.dataset.v === 'absent' ? 'on-a' : 'on-l';
+    row.dataset.value = b.dataset.v;
+  });
+  const save = $('#att-save');
+  if (save) save.onclick = async () => {
+    const marks = {};
+    document.querySelectorAll('.att-btns').forEach(r => { if (r.dataset.value) marks[r.dataset.row] = r.dataset.value; });
+    roster.forEach(s => { if (!marks[s.id] && s.status) marks[s.id] = s.status; });
+    await api('/api/attendance', { method: 'POST', body: { classId: state.attClassId, date: state.attDate, marks } });
+    toast('হাজিরা সংরক্ষণ হয়েছে'); renderTab();
+  };
+}
+
+// ---------------- fees ----------------
+async function tabFees() {
+  const j = await api('/api/fees?month=' + state.feeMonth);
+  const isAdmin = state.user.role === 'admin';
+  const f = state.feeFilter;
+  const bills = j.bills.filter(b => f === 'all' ? true : f === 'paid' ? b.due <= 0 : b.due > 0);
+  const s = j.summary;
+  shell(`
+    <div class="card">
+      <label style="margin-top:0">মাস</label><input type="month" id="fee-month" value="${state.feeMonth}">
+      <div class="row mt"><div><div class="big-num">${bn(s.percent)}%</div><p class="muted">আদায় হয়েছে</p></div>
+      <div style="text-align:right"><p>মোট বিল <b>${money(s.billed)}</b></p><p class="muted">জমা ${money(s.collected)} • বকেয়া ${money(s.dueAmount)} (${bn(s.dueCount)} জন)</p></div></div>
+      <div class="progress"><div style="width:${s.percent}%"></div></div>
+      ${isAdmin ? '<button class="btn gold mt" id="fee-gen">এই মাসের বিল তৈরি করুন</button>' : ''}
+    </div>
+    <div class="seg">
+      <button data-ff="due" class="${f === 'due' ? 'active' : ''}">বকেয়া</button>
+      <button data-ff="paid" class="${f === 'paid' ? 'active' : ''}">জমা দিয়েছে</button>
+      <button data-ff="all" class="${f === 'all' ? 'active' : ''}">সব</button>
+    </div>
+    ${bills.length === 0 ? '<div class="card center"><p class="muted">এই তালিকায় কেউ নেই।</p></div>' : bills.map(b => `
+      <div class="card"><div class="row"><div><b>${esc(b.studentName)}</b><div class="muted">${esc(b.className)} • বিল ${money(b.amount)} • জমা ${money(b.paid)}</div></div>
+      ${b.due > 0 ? `<span class="chip red">বকেয়া ${money(b.due)}</span>` : '<span class="chip green">পরিশোধ ✓</span>'}</div>
+      ${b.due > 0 ? `<div class="row mt"><input type="number" id="pay-${b.id}" placeholder="টাকার পরিমাণ" style="flex:1"><button class="btn small" data-pay="${b.id}">জমা নিন</button></div>` : ''}
+      </div>`).join('')}`);
+  $('#fee-month').onchange = e => { state.feeMonth = e.target.value; renderTab(); };
+  document.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { state.feeFilter = b.dataset.ff; renderTab(); });
+  const gen = $('#fee-gen');
+  if (gen) gen.onclick = async () => { const r = await api('/api/bills/generate', { method: 'POST', body: { month: state.feeMonth } }); toast(bn(r.created) + 'টি নতুন বিল তৈরি হয়েছে'); renderTab(); };
+  document.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
+    const amt = $('#pay-' + b.dataset.pay).value;
+    if (!amt) return toast('টাকার পরিমাণ লিখুন', false);
+    await api('/api/payments', { method: 'POST', body: { billId: b.dataset.pay, amount: amt } });
+    toast('বেতন জমা হয়েছে'); renderTab();
+  });
+}
+
+// ---------------- more ----------------
+async function tabMore() {
+  const u = state.user;
+  const isAdmin = u.role === 'admin';
+  const sj = await api('/api/settings');
+  shell(`
+    <div class="card"><div class="row"><div><b>${esc(u.name)}</b><div class="muted">${esc(u.identifier)} • ${u.role === 'admin' ? 'প্রধান পরিচালক' : esc(u.designation || 'শিক্ষক')}</div></div><span class="chip purple">${u.role === 'admin' ? 'অ্যাডমিন' : 'শিক্ষক'}</span></div></div>
+    ${isAdmin ? `
+    <div class="card"><h3>প্রতিষ্ঠানের তথ্য</h3>
+      <label>মাদ্রাসার নাম</label><input id="st-name" value="${esc(sj.settings.name)}" placeholder="মাদ্রাসার নাম">
+      <label>ধরন</label><input id="st-type" value="${esc(sj.settings.type)}" placeholder="ইবতেদায়ি / দাখিল / হাফেজি">
+      <label>ঠিকানা</label><input id="st-address" value="${esc(sj.settings.address)}" placeholder="ঠিকানা">
+      <button class="btn mt" id="st-save">সংরক্ষণ করুন</button></div>
+    <div class="card"><div class="row"><h3>শিক্ষক ব্যবস্থাপনা</h3><button class="btn small" id="tc-add">+ নতুন শিক্ষক</button></div><div id="tc-list"><p class="muted mt">লোড হচ্ছে…</p></div></div>` : `
+    <div class="card"><h3>${esc(sj.settings.name || 'মাদ্রাসা')}</h3><p class="muted">${esc(sj.settings.address || '')}</p></div>`}
+    <div class="card"><h3>মাসিক রিপোর্ট</h3>
+      <label>মাস</label><input type="month" id="rp-month" value="${state.reportMonth}">
+      <div id="rp-body" class="mt"><p class="muted">লোড হচ্ছে…</p></div></div>
+    <div class="card"><h3>পাসওয়ার্ড বদলান</h3>
+      <label>বর্তমান পাসওয়ার্ড</label><input id="cp-cur" type="password">
+      <label>নতুন পাসওয়ার্ড</label><input id="cp-new" type="password">
+      <div id="cp-err"></div>
+      <button class="btn mt" id="cp-btn">পাসওয়ার্ড বদলান</button></div>
+    <button class="btn danger" id="logout">লগআউট</button>`);
+  $('#logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); state.user = null; boot(); };
+  $('#cp-btn').onclick = async () => {
+    try { await api('/api/auth/change-password', { method: 'POST', body: { currentPassword: $('#cp-cur').value, newPassword: $('#cp-new').value } }); toast('পাসওয়ার্ড বদলানো হয়েছে'); $('#cp-cur').value = ''; $('#cp-new').value = ''; }
+    catch (e) { $('#cp-err').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+  const loadReport = async () => {
+    const j = await api('/api/report?month=' + state.reportMonth);
+    $('#rp-body').innerHTML = j.rows.length === 0 ? '<p class="muted">কোনো শ্রেণি নেই।</p>' :
+      j.rows.map(r => `<div class="list-item"><div><b>${esc(r.name)}</b><div class="muted">শিক্ষার্থী ${bn(r.students)} • উপস্থিতি ${bn(r.attendancePercent)}%</div></div><div style="text-align:right"><div>আদায় ${money(r.collected)}</div><div class="muted">বকেয়া ${money(r.due)}</div></div></div>`).join('') +
+      `<div class="list-item"><b>মোট</b><div style="text-align:right"><div>আদায় ${money(j.totals.collected)}</div><div class="muted">বকেয়া ${money(j.totals.due)}</div></div></div>`;
+  };
+  $('#rp-month').onchange = e => { state.reportMonth = e.target.value; loadReport(); };
+  loadReport();
+  if (isAdmin) {
+    $('#st-save').onclick = async () => { await api('/api/settings', { method: 'PUT', body: { name: $('#st-name').value, type: $('#st-type').value, address: $('#st-address').value } }); toast('সংরক্ষণ হয়েছে'); renderTab(); };
+    const loadTeachers = async () => {
+      const j = await api('/api/teachers');
+      $('#tc-list').innerHTML = j.teachers.length === 0 ? '<p class="muted mt">এখনো কোনো শিক্ষক অ্যাকাউন্ট নেই।</p>' :
+        j.teachers.map(t => `<div class="list-item"><div><b>${esc(t.name)}</b> ${t.isActive ? '' : '<span class="chip red">নিষ্ক্রিয়</span>'}<div class="muted">${esc(t.identifier)} • ${esc(t.designation || 'শিক্ষক')}</div></div>
+          <button class="btn ghost small" data-tea="${t.id}">ব্যবস্থাপনা</button></div>`).join('');
+      document.querySelectorAll('[data-tea]').forEach(b => b.onclick = () => teacherForm(j.teachers.find(t => t.id === b.dataset.tea), loadTeachers));
+    };
+    loadTeachers();
+    $('#tc-add').onclick = () => teacherForm(null, loadTeachers);
+  }
+}
+function teacherForm(t, reload) {
+  openModal(`
+    <h3>${t ? 'শিক্ষক সম্পাদনা' : 'নতুন শিক্ষক অ্যাকাউন্ট'}</h3>
+    <label>শিক্ষকের নাম</label><input id="tf-name" value="${esc(t?.name || '')}" placeholder="নাম">
+    ${t ? '' : '<label>মোবাইল নম্বর বা Gmail (লগইনের জন্য)</label><input id="tf-id" placeholder="01XXXXXXXXX বা example@gmail.com">'}
+    <label>পদবি</label><input id="tf-desig" value="${esc(t?.designation || '')}" placeholder="শিক্ষক / সহকারী শিক্ষক">
+    ${t ? '' : '<label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="tf-pass" type="password" placeholder="পাসওয়ার্ড">'}
+    <div id="tf-err"></div>
+    <button class="btn mt" id="tf-save">${t ? 'সংরক্ষণ করুন' : 'অ্যাকাউন্ট তৈরি করুন'}</button>
+    ${t ? `
+    <label>নতুন পাসওয়ার্ড বসান</label><input id="tf-newpass" type="password" placeholder="নতুন পাসওয়ার্ড">
+    <button class="btn ghost mt" id="tf-passbtn">পাসওয়ার্ড বদলান</button>
+    <button class="btn ${t.isActive ? 'danger' : 'gold'} mt" id="tf-active">${t.isActive ? 'অ্যাকাউন্ট নিষ্ক্রিয় করুন' : 'অ্যাকাউন্ট সক্রিয় করুন'}</button>
+    <button class="btn danger mt" id="tf-del">অ্যাকাউন্ট মুছে ফেলুন</button>` : ''}
+    <button class="btn ghost mt" onclick="closeModal()">বন্ধ করুন</button>`);
+  const fail = e => { $('#tf-err').innerHTML = `<div class="err">${esc(e.message)}</div>`; };
+  $('#tf-save').onclick = async () => {
+    try {
+      if (t) await api('/api/teachers/' + t.id, { method: 'PUT', body: { name: $('#tf-name').value, designation: $('#tf-desig').value } });
+      else await api('/api/teachers', { method: 'POST', body: { name: $('#tf-name').value, identifier: $('#tf-id').value, designation: $('#tf-desig').value, password: $('#tf-pass').value } });
+      closeModal(); toast('হয়ে গেছে'); reload();
+    } catch (e) { fail(e); }
+  };
+  if (t) {
+    $('#tf-passbtn').onclick = async () => { try { await api(`/api/teachers/${t.id}/password`, { method: 'POST', body: { password: $('#tf-newpass').value } }); toast('পাসওয়ার্ড বদলানো হয়েছে'); closeModal(); } catch (e) { fail(e); } };
+    $('#tf-active').onclick = async () => { await api(`/api/teachers/${t.id}/active`, { method: 'POST', body: { isActive: !t.isActive } }); toast(t.isActive ? 'নিষ্ক্রিয় করা হয়েছে' : 'সক্রিয় করা হয়েছে'); closeModal(); reload(); };
+    $('#tf-del').onclick = async () => { if (!confirm('এই শিক্ষকের অ্যাকাউন্ট মুছে যাবে। নিশ্চিত?')) return; await api('/api/teachers/' + t.id, { method: 'DELETE' }); closeModal(); toast('মোছা হয়েছে'); reload(); };
+  }
+}
+
+// ---------------- modal ----------------
+function openModal(html) {
+  closeModal();
+  const d = document.createElement('div');
+  d.className = 'modal-bg'; d.id = 'modal-bg';
+  d.innerHTML = `<div class="modal">${html}</div>`;
+  d.onclick = e => { if (e.target === d) closeModal(); };
+  document.body.appendChild(d);
+}
+function closeModal() { const d = $('#modal-bg'); if (d) d.remove(); }
+
+// ---------------- boot ----------------
+async function boot() {
+  try {
+    const j = await api('/api/auth/state');
+    if (j.user) { state.user = j.user; mainScreen(); }
+    else authScreen('login', { hasAccount: j.hasAccount });
+  } catch { authScreen('login', { hasAccount: true }); }
+}
+boot();
