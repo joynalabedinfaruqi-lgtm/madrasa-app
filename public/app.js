@@ -28,12 +28,38 @@ const icon = (name, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" heig
 
 let state = { user: null, tab: 'home', classId: null, attDate: todayStr(), attClassId: null, feeMonth: monthStr(), feeFilter: 'due', reportMonth: monthStr() };
 
-async function api(path, opts = {}) {
+const apiCache = new Map();
+async function fetchJson(path, opts = {}) {
   const r = await fetch(path, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const j = await r.json().catch(() => ({ ok: false, error: 'সার্ভার থেকে উত্তর পাওয়া যায়নি।' }));
   if (!j.ok) throw new Error(j.error || 'সমস্যা হয়েছে।');
   return j;
 }
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  if (method !== 'GET') { apiCache.clear(); return fetchJson(path, opts); }
+  if (apiCache.has(path)) {
+    // Serve the cached copy instantly so taps respond at once, then
+    // revalidate in the background and repaint only if data changed.
+    const cached = apiCache.get(path);
+    fetchJson(path, opts).then(fresh => {
+      if (JSON.stringify(fresh) !== JSON.stringify(cached)) {
+        apiCache.set(path, fresh);
+        if (state.user && !$('#modal-bg')) renderTab();
+      }
+    }).catch(() => {});
+    return cached;
+  }
+  const j = await fetchJson(path, opts);
+  apiCache.set(path, j);
+  return j;
+}
+function showLoad() {
+  let d = $('#loadbar');
+  if (!d) { d = document.createElement('div'); d.id = 'loadbar'; document.body.appendChild(d); }
+  d.classList.add('on');
+}
+function hideLoad() { const d = $('#loadbar'); if (d) d.classList.remove('on'); }
 function toast(msg, ok = true) {
   const d = document.createElement('div');
   d.className = ok ? 'okmsg' : 'err';
@@ -126,8 +152,12 @@ const TABS = [
 ];
 function mainScreen() {
   renderTab();
+  // Warm the cache in the background so later tab taps render instantly.
+  api('/api/classes').catch(() => {});
+  api(`/api/dashboard?month=${monthStr()}&today=${todayStr()}`).catch(() => {});
 }
 function shell(content) {
+  hideLoad();
   const u = state.user;
   app.innerHTML = `
   <div class="topbar">
@@ -136,9 +166,13 @@ function shell(content) {
   </div>
   <div class="wrap" id="tab-content">${content}</div>
   <nav class="bottomnav">${TABS.map(([k, ic, label]) => `<button data-tab="${k}" class="${state.tab === k ? 'active' : ''}"><span class="ic">${icon(ic)}</span>${label}</button>`).join('')}</nav>`;
-  document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; state.classId = null; renderTab(); });
+  document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.bottomnav button').forEach(x => x.classList.toggle('active', x === b));
+    state.tab = b.dataset.tab; state.classId = null; renderTab();
+  });
 }
 async function renderTab() {
+  showLoad();
   try {
     if (state.tab === 'home') await tabHome();
     else if (state.tab === 'classes') await (state.classId ? tabClassDetail(state.classId) : tabClasses());
@@ -146,6 +180,7 @@ async function renderTab() {
     else if (state.tab === 'fees') await tabFees();
     else if (state.tab === 'more') await tabMore();
   } catch (e) {
+    hideLoad();
     if (/লগইন সেশন/.test(e.message)) { state.user = null; boot(); }
     else toast(e.message, false);
   }
@@ -231,10 +266,9 @@ async function classForm(c) {
   };
 }
 async function tabClassDetail(classId) {
-  const cj = await api('/api/classes');
+  const [cj, sj] = await Promise.all([api('/api/classes'), api('/api/students?classId=' + classId)]);
   const c = cj.classes.find(x => x.id === classId);
   if (!c) { state.classId = null; return tabClasses(); }
-  const sj = await api('/api/students?classId=' + classId);
   const isAdmin = state.user.role === 'admin';
   shell(`
     <button class="btn ghost small mb" id="cd-back">← সব শ্রেণি</button>
@@ -284,9 +318,8 @@ function studentForm(classId, s, cls) {
 
 // ---------------- attendance ----------------
 async function tabAttendance() {
-  const cj = await api('/api/classes');
+  const [cj, bj] = await Promise.all([api('/api/classes'), api('/api/attendance/board?date=' + state.attDate)]);
   if (!state.attClassId || !cj.classes.some(c => c.id === state.attClassId)) state.attClassId = cj.classes[0]?.id || null;
-  const bj = await api('/api/attendance/board?date=' + state.attDate);
   let rosterHtml = '<div class="card center"><p class="muted">আগে একটি শ্রেণি বেছে নিন।</p></div>';
   let roster = [];
   if (state.attClassId) {
