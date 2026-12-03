@@ -22,6 +22,7 @@ const ICONS = {
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
   chart: '<path d="M3 3v18h18"/><path d="M8 17v-6"/><path d="M13 17V7"/><path d="M18 17v-9"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
   mosque: '<path d="M12 5V3"/><path d="M6 21v-6.2C6 10.6 9 9.2 12 5.8c3 3.4 6 4.8 6 9V21"/><path d="M3 21v-9"/><path d="M21 21v-9"/><path d="M1.8 12h2.4"/><path d="M19.8 12h2.4"/><path d="M10 21v-3.4a2 2 0 0 1 4 0V21"/><path d="M3.5 21h17"/>'
 };
 const icon = (name, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -73,20 +74,26 @@ function toast(msg, ok = true) {
 function authScreen(mode, data = {}) {
   const hasAccount = data.hasAccount;
   app.innerHTML = `
-  <div class="topbar"><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">হাজিরা • বেতন • ভর্তি • রিপোর্ট</div></div>
-  <div class="auth-wrap">
-    <div class="logo-badge">${icon('mosque', 40)}</div>
+  <div class="auth-hero">
+    <div class="auth-arch"></div>
+    <div class="auth-brand">
+      <div class="logo-tile">${icon('mosque', 30)}</div>
+      <div><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">হাজিরা • বেতন • ভর্তি • রিপোর্ট</div></div>
+    </div>
+  </div>
+  <div class="auth-page">
+  <div class="auth-card">
     ${mode === 'login' ? `
-      <h2 class="center" style="margin-bottom:14px">লগইন করুন</h2>
-      <label>মোবাইল নম্বর বা Gmail</label><input id="li-id" inputmode="email" placeholder="01XXXXXXXXX বা example@gmail.com">
-      <label>পাসওয়ার্ড</label><input id="li-pass" type="password" placeholder="পাসওয়ার্ড">
+      <h2>লগইন করুন</h2>
+      <label>মোবাইল নম্বর বা Gmail</label><div class="field"><span class="f-ic">${icon('phone', 19)}</span><input id="li-id" inputmode="email" placeholder="01XXXXXXXXX বা example@gmail.com"></div>
+      <label>পাসওয়ার্ড</label><div class="field"><span class="f-ic">${icon('lock', 19)}</span><input id="li-pass" type="password" placeholder="পাসওয়ার্ড"></div>
       <div id="li-err"></div>
       <button class="btn mt" id="li-btn">লগইন</button>
-      <p class="center mt"><a href="#" id="li-forgot">পাসওয়ার্ড ভুলে গেছেন?</a></p>
+      <p class="forgot-row"><a href="#" id="li-forgot">পাসওয়ার্ড ভুলে গেছেন?</a></p>
       ${!hasAccount ? '<p class="center mt muted">এখনো কোনো অ্যাকাউন্ট নেই — <a href="#" id="li-reg">প্রথম অ্যাকাউন্ট (প্রধান পরিচালক) তৈরি করুন</a></p>' : ''}
     ` : mode === 'register' ? `
-      <h2 class="center" style="margin-bottom:14px">প্রধান পরিচালকের অ্যাকাউন্ট</h2>
-      <p class="muted center">এই প্রথম অ্যাকাউন্টটাই হবে প্রধান পরিচালক (অ্যাডমিন)। এরপর সব শিক্ষক অ্যাকাউন্ট তিনিই তৈরি করবেন।</p>
+      <h2>প্রধান পরিচালকের অ্যাকাউন্ট</h2>
+      <p class="muted">এই প্রথম অ্যাকাউন্টটাই হবে প্রধান পরিচালক (অ্যাডমিন)। এরপর সব শিক্ষক অ্যাকাউন্ট তিনিই তৈরি করবেন।</p>
       <label>আপনার নাম</label><input id="rg-name" placeholder="নাম">
       <label>মোবাইল নম্বর বা Gmail</label><input id="rg-id" placeholder="01XXXXXXXXX বা example@gmail.com">
       <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="rg-pass" type="password" placeholder="পাসওয়ার্ড">
@@ -94,7 +101,7 @@ function authScreen(mode, data = {}) {
       <button class="btn mt" id="rg-btn">অ্যাকাউন্ট তৈরি করুন</button>
       <p class="center mt"><a href="#" id="rg-back">লগইনে ফিরুন</a></p>
     ` : `
-      <h2 class="center" style="margin-bottom:14px">পাসওয়ার্ড ফেরত আনুন</h2>
+      <h2>পাসওয়ার্ড ফেরত আনুন</h2>
       <label>মোবাইল নম্বর বা Gmail</label><input id="rs-id" placeholder="01XXXXXXXXX বা example@gmail.com">
       <div id="rs-msg"></div>
       <button class="btn mt" id="rs-send">রিকভারি কোড পাঠান</button>
@@ -105,6 +112,7 @@ function authScreen(mode, data = {}) {
       </div>
       <p class="center mt"><a href="#" id="rs-back">লগইনে ফিরুন</a></p>
     `}
+  </div>
   </div>`;
   const errBox = id => { const e = $(id); return m => { e.innerHTML = `<div class="err">${esc(m)}</div>`; }; };
   if (mode === 'login') {
