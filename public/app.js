@@ -10,6 +10,21 @@ const MONTHS_BN = ['জানুয়ারি','ফেব্রুয়ার
 const monthLabel = m => { const [y, mo] = m.split('-'); return MONTHS_BN[Number(mo) - 1] + ' ' + bn(y); };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+const WEEKDAYS_BN = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+function parseDateStr(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+function fmtDateBn(s) {
+  const d = parseDateStr(s);
+  return {
+    pill: bn(d.getDate()) + ' ' + MONTHS_BN[d.getMonth()] + ' ' + bn(d.getFullYear()),
+    line: WEEKDAYS_BN[d.getDay()] + ', ' + bn(d.getDate()) + ' ' + MONTHS_BN[d.getMonth()]
+  };
+}
+function shiftDate(s, delta) {
+  const d = parseDateStr(s);
+  d.setDate(d.getDate() + delta);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 // ---------------- icons (inline SVG, one stroke style) ----------------
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V9.8"/><path d="M9.5 21.5v-6h5v6"/>',
@@ -21,6 +36,8 @@ const ICONS = {
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
   chart: '<path d="M3 3v18h18"/><path d="M8 17v-6"/><path d="M13 17V7"/><path d="M18 17v-9"/>',
+  chevl: '<path d="m15 18-6-6 6-6"/>',
+  chevr: '<path d="m9 18 6-6-6-6"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   atSign: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
@@ -29,7 +46,7 @@ const ICONS = {
 };
 const icon = (name, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
-let state = { user: null, tab: 'home', classId: null, attDate: todayStr(), attClassId: null, feeMonth: monthStr(), feeFilter: 'due', reportMonth: monthStr() };
+let state = { user: null, tab: 'home', classId: null, classTab: 'att', detailFrom: 'classes', attDate: todayStr(), feeMonth: monthStr(), feeFilter: 'due', reportMonth: monthStr() };
 
 const apiCache = new Map();
 async function fetchJson(path, opts = {}) {
@@ -186,15 +203,15 @@ function mainScreen() {
   api('/api/classes').catch(() => {});
   api(`/api/dashboard?month=${monthStr()}&today=${todayStr()}`).catch(() => {});
 }
-function shell(content) {
+function shell(content, opts = {}) {
   hideLoad();
   const u = state.user;
   app.innerHTML = `
-  <div class="topbar">
+  ${opts.bare ? '' : `<div class="topbar">
     <h1>${esc(state.settingsName || 'মাদ্রাসা ম্যানেজমেন্ট')}</h1>
     <div class="sub">${esc(u.name)} • ${u.role === 'admin' ? 'প্রধান পরিচালক' : esc(u.designation || 'শিক্ষক')}</div>
-  </div>
-  <div class="wrap" id="tab-content">${content}</div>
+  </div>`}
+  <div class="${opts.bare ? 'barewrap' : 'wrap'}" id="tab-content">${content}</div>
   <nav class="bottomnav">${TABS.map(([k, ic, label]) => `<button data-tab="${k}" class="${state.tab === k ? 'active' : ''}"><span class="ic">${icon(ic)}</span>${label}</button>`).join('')}</nav>`;
   document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.bottomnav button').forEach(x => x.classList.toggle('active', x === b));
@@ -259,7 +276,7 @@ async function tabClasses() {
         <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
       </div>`).join('')}
     ${isAdmin ? '<button class="fab" id="cls-add">+ নতুন শ্রেণি</button>' : ''}`);
-  document.querySelectorAll('[data-cls]').forEach(el => el.onclick = () => { state.classId = el.dataset.cls; renderTab(); });
+  document.querySelectorAll('[data-cls]').forEach(el => el.onclick = () => openClass(el.dataset.cls, 'students', 'classes'));
   if (isAdmin) $('#cls-add').onclick = () => classForm();
 }
 async function teacherOptions(selected) {
@@ -295,32 +312,151 @@ async function classForm(c) {
     state.classId = null; closeModal(); toast('শ্রেণি মোছা হয়েছে'); renderTab();
   };
 }
+function openClass(id, tab, from) {
+  state.classId = id;
+  state.classTab = tab;
+  state.detailFrom = from;
+  state.tab = 'classes';
+  renderTab();
+}
 async function tabClassDetail(classId) {
-  const [cj, sj] = await Promise.all([api('/api/classes'), api('/api/students?classId=' + classId)]);
+  const month = monthStr();
+  const [cj, sj, rj, fj] = await Promise.all([
+    api('/api/classes'),
+    api('/api/students?classId=' + classId),
+    api(`/api/attendance?classId=${classId}&date=${state.attDate}`),
+    api('/api/fees?month=' + month)
+  ]);
   const c = cj.classes.find(x => x.id === classId);
   if (!c) { state.classId = null; return tabClasses(); }
   const isAdmin = state.user.role === 'admin';
-  shell(`
-    <button class="btn ghost small mb" id="cd-back">← সব শ্রেণি</button>
-    <div class="card">
-      <div class="row"><h3 class="with-ic"><span class="ic-chip sm">${icon('book', 17)}</span>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h3>${isAdmin ? '<button class="btn small" id="cd-edit">সম্পাদনা</button>' : ''}</div>
-      <p class="muted">${esc(c.shift || '')}${c.time ? ' • ' + esc(c.time) : ''} • মাসিক বেতন ${money(c.monthlyFee)}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</p>
+  const students = sj.students;
+  const paidCount = fj.bills.filter(b => b.classId === classId && b.due <= 0).length;
+  const schedParts = [];
+  if (c.shift) schedParts.push(esc(c.shift));
+  let schedTime = c.time || '';
+  if (c.shift && schedTime.startsWith(c.shift)) schedTime = schedTime.slice(c.shift.length).trim();
+  if (schedTime) schedParts.push(esc(schedTime));
+  else if (c.time && c.time !== c.shift) schedParts.push(esc(c.time));
+  const dt = state.classTab || 'att';
+
+  // ----- attendance sub-view -----
+  const marks = {};
+  rj.roster.forEach(s => { marks[s.id] = s.status || 'present'; });
+  const fd = fmtDateBn(state.attDate);
+  const attView = `
+    <div class="datenav">
+      <button class="dn-btn" id="att-prev">${icon('chevl', 20)}</button>
+      <label class="date-pill">${icon('calendar', 18)}<span>${fd.pill}</span><input type="date" id="att-date" value="${state.attDate}"></label>
+      <button class="dn-btn" id="att-next">${icon('chevr', 20)}</button>
     </div>
+    <div class="att-sumline"><b>${fd.line}</b><span id="att-counts"></span></div>
+    <p class="muted att-help">সবাইকে উপস্থিত ধরা আছে — যার অবস্থা বদলাতে চান, তার নামের পাশের বোতামে ট্যাপ করুন। প্রতি ট্যাপে অবস্থা বদলাবে: উপস্থিত → অনুপস্থিত → ছুটি। শেষে নিচের বোতামে হাজিরা সংরক্ষণ করুন।</p>
+    ${rj.roster.length === 0 ? '<div class="card center"><p class="muted">এই শ্রেণিতে এখনো শিক্ষার্থী নেই।</p></div>' : `
+    <div class="card att-list">
+      ${rj.roster.map((s, i) => `<div class="att-row"><span class="att-serial">${bn(String(i + 1).padStart(2, '0'))}</span><span class="att-name">${esc(s.name)}</span><button class="status-pill" data-stu="${s.id}"></button></div>`).join('')}
+    </div>
+    <button class="btn att-save" id="att-save">হাজিরা সংরক্ষণ করুন</button>
+    ${rj.taken ? '<p class="center muted mt">এই তারিখের হাজিরা আগেই নেওয়া হয়েছে — বদলে আবার সংরক্ষণ করতে পারেন।</p>' : ''}`}`;
+
+  // ----- fees sub-view -----
+  const fjM = state.feeMonth === month ? fj : await api('/api/fees?month=' + state.feeMonth);
+  const fb = fjM.bills.filter(b => b.classId === classId);
+  const fBilled = fb.reduce((s, b) => s + b.amount, 0);
+  const fPaid = fb.reduce((s, b) => s + b.paid, 0);
+  const feesView = `
     <div class="card">
-      <h3>শিক্ষার্থী (${bn(sj.students.length)} জন)</h3>
-      ${sj.students.length === 0 ? '<p class="muted mt">এই শ্রেণিতে এখনো শিক্ষার্থী নেই।</p>' : sj.students.map(s => `
+      <label style="margin-top:0">মাস</label><input type="month" id="cd-fee-month" value="${state.feeMonth}">
+      <p class="muted mt">${esc(monthLabel(state.feeMonth))} — এই শ্রেণির মোট বিল <b>${money(fBilled)}</b> • জমা <b>${money(fPaid)}</b> • বকেয়া <b>${money(fBilled - fPaid)}</b></p>
+    </div>
+    ${fb.length === 0 ? '<div class="card center"><p class="muted">এই মাসে এই শ্রেণির কোনো বিল নেই। বিল তৈরি করতে "বেতন" ট্যাবে যান।</p></div>' : fb.map(b => `
+      <div class="card"><div class="row"><div><b>${esc(b.studentName)}</b><div class="muted">বিল ${money(b.amount)} • জমা ${money(b.paid)}</div></div>
+      ${b.due > 0 ? `<span class="chip red">বকেয়া ${money(b.due)}</span>` : '<span class="chip green">পরিশোধ ✓</span>'}</div>
+      ${b.due > 0 ? `<div class="row mt"><input type="number" id="cdpay-${b.id}" placeholder="টাকার পরিমাণ" style="flex:1"><button class="btn small" data-cdpay="${b.id}">জমা নিন</button></div>` : ''}
+      </div>`).join('')}`;
+
+  // ----- students sub-view -----
+  const studentsView = `
+    <div class="card">
+      <h3>শিক্ষার্থী (${bn(students.length)} জন)</h3>
+      ${students.length === 0 ? '<p class="muted mt">এই শ্রেণিতে এখনো শিক্ষার্থী নেই।</p>' : students.map(s => `
         <div class="list-item"><div><b>${esc(s.name)}</b><div class="muted">${esc(s.guardian || '')}${s.phone ? ' • ' + esc(s.phone) : ''} • বেতন ${money(s.monthlyFeeOverride != null ? s.monthlyFeeOverride : c.monthlyFee)}</div></div>
         <button class="btn ghost small" data-stu="${s.id}">বদলান</button></div>`).join('')}
+    </div>`;
+
+  shell(`
+  <div class="cls-head">
+    <div class="cls-head-top">
+      <button class="back-sq" id="cd-back" aria-label="ফিরে যান">${icon('chevl', 22)}</button>
+      <div class="cls-title">
+        <h2>${esc(c.name)}${c.section ? ' — ' + esc(c.section) : ''}</h2>
+        <div class="cls-sched">${schedParts.join(' • ')}${c.teacherName ? ' • শিক্ষক: ' + esc(c.teacherName) : ''}</div>
+      </div>
+      ${isAdmin ? '<button class="btn small ghost-dark" id="cd-edit">সম্পাদনা</button>' : ''}
     </div>
-    <button class="fab" id="cd-add">+ নতুন শিক্ষার্থী</button>`);
-  $('#cd-back').onclick = () => { state.classId = null; renderTab(); };
+    <div class="cls-stats">
+      <div class="cls-stat"><span>শিক্ষার্থী</span><b>${bn(students.length)}${c.capacity ? '/' + bn(c.capacity) : ''}</b></div>
+      <div class="cls-stat"><span>মাসিক বেতন</span><b>${money(c.monthlyFee)}</b></div>
+      <div class="cls-stat"><span>বেতন দিয়েছে</span><b class="gold-txt">${bn(paidCount)}/${bn(students.length)}</b></div>
+    </div>
+    <div class="cls-tabs">
+      <button data-dt="att" class="${dt === 'att' ? 'active' : ''}">হাজিরা</button>
+      <button data-dt="fees" class="${dt === 'fees' ? 'active' : ''}">বেতন</button>
+      <button data-dt="students" class="${dt === 'students' ? 'active' : ''}">শিক্ষার্থী</button>
+    </div>
+  </div>
+  <div class="pad">
+    ${dt === 'att' ? attView : dt === 'fees' ? feesView : studentsView}
+  </div>
+  ${dt === 'students' ? '<button class="fab" id="cd-add">+ নতুন শিক্ষার্থী</button>' : ''}`, { bare: true });
+
+  $('#cd-back').onclick = () => { state.classId = null; state.tab = state.detailFrom === 'attendance' ? 'attendance' : 'classes'; renderTab(); };
   if (isAdmin) $('#cd-edit').onclick = () => classForm(c);
-  $('#cd-add').onclick = () => studentForm(classId);
-  document.querySelectorAll('[data-stu]').forEach(b => b.onclick = () => {
-    const s = sj.students.find(x => x.id === b.dataset.stu);
-    studentForm(classId, s, c);
-  });
+  document.querySelectorAll('[data-dt]').forEach(b => b.onclick = () => { state.classTab = b.dataset.dt; renderTab(); });
+
+  if (dt === 'att') {
+    const STATUS = { present: ['উপস্থিত', 'st-present'], absent: ['অনুপস্থিত', 'st-absent'], leave: ['ছুটি', 'st-leave'] };
+    const ORDER = ['present', 'absent', 'leave'];
+    const paintCounts = () => {
+      let p = 0, a = 0, l = 0;
+      Object.values(marks).forEach(v => { if (v === 'present') p++; else if (v === 'absent') a++; else l++; });
+      const el = $('#att-counts'); if (el) el.textContent = `${bn(p)} উপস্থিত · ${bn(a)} অনুপস্থিত · ${bn(l)} ছুটি`;
+    };
+    document.querySelectorAll('.status-pill').forEach(btn => {
+      const paint = () => { const v = marks[btn.dataset.stu]; btn.textContent = STATUS[v][0]; btn.className = 'status-pill ' + STATUS[v][1]; };
+      paint();
+      btn.onclick = () => { const sid = btn.dataset.stu; marks[sid] = ORDER[(ORDER.indexOf(marks[sid]) + 1) % ORDER.length]; paint(); paintCounts(); };
+    });
+    paintCounts();
+    const dp = $('#att-date'); if (dp) dp.onchange = e => { if (e.target.value) { state.attDate = e.target.value; renderTab(); } };
+    const pv = $('#att-prev'); if (pv) pv.onclick = () => { state.attDate = shiftDate(state.attDate, -1); renderTab(); };
+    const nx = $('#att-next'); if (nx) nx.onclick = () => { state.attDate = shiftDate(state.attDate, 1); renderTab(); };
+    const saveBtn = $('#att-save');
+    if (saveBtn) saveBtn.onclick = async () => {
+      saveBtn.disabled = true;
+      try {
+        await api('/api/attendance', { method: 'POST', body: { classId, date: state.attDate, marks } });
+        toast('হাজিরা সংরক্ষণ হয়েছে');
+        renderTab();
+      } catch (e) { toast(e.message, false); saveBtn.disabled = false; }
+    };
+  } else if (dt === 'fees') {
+    $('#cd-fee-month').onchange = e => { state.feeMonth = e.target.value; renderTab(); };
+    document.querySelectorAll('[data-cdpay]').forEach(b => b.onclick = async () => {
+      const amt = $('#cdpay-' + b.dataset.cdpay).value;
+      if (!amt) return toast('টাকার পরিমাণ লিখুন', false);
+      await api('/api/payments', { method: 'POST', body: { billId: b.dataset.cdpay, amount: amt } });
+      toast('বেতন জমা হয়েছে'); renderTab();
+    });
+  } else {
+    $('#cd-add').onclick = () => studentForm(classId);
+    document.querySelectorAll('[data-stu]').forEach(b => b.onclick = () => {
+      const s = students.find(x => x.id === b.dataset.stu);
+      studentForm(classId, s, c);
+    });
+  }
 }
+
 function studentForm(classId, s, cls) {
   openModal(`
     <h3>${s ? 'শিক্ষার্থী সম্পাদনা' : 'নতুন ভর্তি'}</h3>
@@ -348,45 +484,48 @@ function studentForm(classId, s, cls) {
 
 // ---------------- attendance ----------------
 async function tabAttendance() {
-  const [cj, bj] = await Promise.all([api('/api/classes'), api('/api/attendance/board?date=' + state.attDate)]);
-  if (!state.attClassId || !cj.classes.some(c => c.id === state.attClassId)) state.attClassId = cj.classes[0]?.id || null;
-  let rosterHtml = '<div class="card center"><p class="muted">আগে একটি শ্রেণি বেছে নিন।</p></div>';
-  let roster = [];
-  if (state.attClassId) {
-    const rj = await api(`/api/attendance?classId=${state.attClassId}&date=${state.attDate}`);
-    roster = rj.roster;
-    rosterHtml = `<div class="card"><h3>হাজিরা — ${esc((cj.classes.find(c => c.id === state.attClassId) || {}).name || '')} ${rj.taken ? '<span class="chip green">নেওয়া হয়েছে</span>' : ''}</h3>
-      ${roster.length === 0 ? '<p class="muted mt">এই শ্রেণিতে শিক্ষার্থী নেই।</p>' : roster.map(s => `
-      <div class="list-item"><b>${esc(s.name)}</b>
-        <span class="att-btns" data-row="${s.id}">
-          <button data-v="present" class="${s.status === 'present' ? 'on-p' : ''}">উপস্থিত</button>
-          <button data-v="absent" class="${s.status === 'absent' ? 'on-a' : ''}">অনুপস্থিত</button>
-          <button data-v="leave" class="${s.status === 'leave' ? 'on-l' : ''}">ছুটি</button>
-        </span></div>`).join('')}
-      ${roster.length ? '<button class="btn mt" id="att-save">হাজিরা সংরক্ষণ করুন</button>' : ''}</div>`;
-  }
+  const t = todayStr();
+  const [cj, bj] = await Promise.all([api('/api/classes'), api('/api/attendance/board?date=' + t)]);
+  const byId = {};
+  cj.classes.forEach(c => { byId[c.id] = c; });
+  const total = bj.board.length;
+  const done = bj.board.filter(b => b.taken).length;
+  const left = total - done;
+  const pct = total ? Math.round(done * 100 / total) : 0;
   shell(`
-    <div class="card"><label style="margin-top:0">তারিখ</label><input type="date" id="att-date" value="${state.attDate}">
-      <div class="mt">${bj.board.map(b => `<div class="list-item"><span>${esc(b.name)}</span>${b.taken ? `<span class="chip green">✓ উপস্থিত ${bn(b.present)} • অনুপস্থিত ${bn(b.absent)}</span>` : '<span class="chip orange">বাকি</span>'}</div>`).join('') || '<p class="muted">কোনো শ্রেণি নেই।</p>'}</div>
+  <div class="pad">
+    <h2 class="page-title">হাজিরা</h2>
+    <p class="page-sub">আজ ${bn(total)}টি শ্রেণি · ${bn(done)}টির হাজিরা নেওয়া হয়েছে</p>
+    <div class="att-summary">
+      <div class="row">
+        <span class="ic-chip gold lg">${icon('clipboard', 24)}</span>
+        <div style="flex:1;min-width:0">
+          <div class="as-label">আজকের হাজিরা</div>
+          <div class="as-big">${bn(total)}টির মধ্যে ${bn(left)}টি বাকি</div>
+        </div>
+        <span class="pct-pill">${bn(pct)}%</span>
+      </div>
+      <div class="progress on-dark"><div style="width:${pct}%"></div></div>
     </div>
-    <div class="seg">${cj.classes.map(c => `<button data-ac="${c.id}" class="${c.id === state.attClassId ? 'active' : ''}">${esc(c.name)}</button>`).join('')}</div>
-    ${rosterHtml}`);
-  $('#att-date').onchange = e => { state.attDate = e.target.value; renderTab(); };
-  document.querySelectorAll('[data-ac]').forEach(b => b.onclick = () => { state.attClassId = b.dataset.ac; renderTab(); });
-  document.querySelectorAll('.att-btns button').forEach(b => b.onclick = () => {
-    const row = b.closest('.att-btns');
-    row.querySelectorAll('button').forEach(x => x.className = '');
-    b.className = b.dataset.v === 'present' ? 'on-p' : b.dataset.v === 'absent' ? 'on-a' : 'on-l';
-    row.dataset.value = b.dataset.v;
-  });
-  const save = $('#att-save');
-  if (save) save.onclick = async () => {
-    const marks = {};
-    document.querySelectorAll('.att-btns').forEach(r => { if (r.dataset.value) marks[r.dataset.row] = r.dataset.value; });
-    roster.forEach(s => { if (!marks[s.id] && s.status) marks[s.id] = s.status; });
-    await api('/api/attendance', { method: 'POST', body: { classId: state.attClassId, date: state.attDate, marks } });
-    toast('হাজিরা সংরক্ষণ হয়েছে'); renderTab();
-  };
+    <h3 class="sec-label">আজকের শ্রেণি</h3>
+    ${total === 0 ? '<div class="card center"><p class="muted">এখনো কোনো শ্রেণি তৈরি হয়নি।</p></div>' : bj.board.map(b => {
+      const c = byId[b.classId] || {};
+      const shift = c.shift || '';
+      let time = c.time || '';
+      if (shift && time.startsWith(shift)) time = time.slice(shift.length).trim();
+      return `
+    <div class="att-class-card">
+      <div class="time-chip"><span>${esc(shift || 'সময়')}</span><b>${esc(time || '—')}</b></div>
+      <div class="acc-mid">
+        <b class="acc-name">${esc(b.name)}</b>
+        <div class="muted acc-sub">${icon('users', 14)}<span>${bn(b.total)} জন${b.taken ? ` • উপস্থিত ${bn(b.present)} · অনুপস্থিত ${bn(b.absent)}` : ''}</span></div>
+        ${b.taken ? '<span class="chip green">✓ হাজিরা নেওয়া হয়েছে</span>' : ''}
+      </div>
+      <button class="take-btn ${b.taken ? 'done' : ''}" data-take="${b.classId}">${b.taken ? 'দেখুন' : 'হাজিরা নিন'} <span class="btn-arrow">›</span></button>
+    </div>`;
+    }).join('')}
+  </div>`, { bare: true });
+  document.querySelectorAll('[data-take]').forEach(btn => btn.onclick = () => { state.attDate = t; openClass(btn.dataset.take, 'att', 'attendance'); });
 }
 
 // ---------------- fees ----------------
