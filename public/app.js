@@ -22,6 +22,8 @@ const ICONS = {
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
   chart: '<path d="M3 3v18h18"/><path d="M8 17v-6"/><path d="M13 17V7"/><path d="M18 17v-9"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  atSign: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
   mosque: '<path d="M12 5V3"/><path d="M6 21v-6.2C6 10.6 9 9.2 12 5.8c3 3.4 6 4.8 6 9V21"/><path d="M3 21v-9"/><path d="M21 21v-9"/><path d="M1.8 12h2.4"/><path d="M19.8 12h2.4"/><path d="M10 21v-3.4a2 2 0 0 1 4 0V21"/><path d="M3.5 21h17"/>'
 };
@@ -76,20 +78,27 @@ function authScreen(mode, data = {}) {
   app.innerHTML = `
   <div class="auth-hero">
     <div class="auth-arch"></div>
-    <div class="auth-brand">
-      <div class="logo-tile">${icon('mosque', 30)}</div>
-      <div><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">হাজিরা • বেতন • ভর্তি • রিপোর্ট</div></div>
+    <div class="auth-hero-in">
+      <div class="auth-brand">
+        <div class="logo-tile">${icon('mosque', 30)}</div>
+        <div><h1>মাদ্রাসা ম্যানেজমেন্ট</h1><div class="sub">প্রশাসনিক পোর্টাল</div></div>
+      </div>
+      <div class="auth-tag"><span class="tag-dash"></span>সহজ পরিচালনা, এক জায়গায়</div>
+      <div class="auth-head">প্রতিদিনের কাজ<br>এখন আরও সহজ।</div>
+      <p class="auth-sub">হাজিরা, বেতন, ভর্তি ও রিপোর্ট—সবকিছু এক ড্যাশবোর্ডে।</p>
     </div>
   </div>
   <div class="auth-page">
   <div class="auth-card">
     ${mode === 'login' ? `
-      <h2>লগইন করুন</h2>
-      <label>মোবাইল নম্বর বা Gmail</label><div class="field"><span class="f-ic">${icon('phone', 19)}</span><input id="li-id" inputmode="email" placeholder="01XXXXXXXXX বা example@gmail.com"></div>
-      <label>পাসওয়ার্ড</label><div class="field"><span class="f-ic">${icon('lock', 19)}</span><input id="li-pass" type="password" placeholder="পাসওয়ার্ড"></div>
-      <div id="li-err"></div>
-      <button class="btn mt" id="li-btn">লগইন</button>
+      <div class="card-head"><h2>লগইন করুন</h2><span class="secure-badge">${icon('lock', 15)}নিরাপদ লগইন</span></div>
+      <label>মোবাইল নম্বর বা Gmail</label><div class="field"><span class="f-ic">${icon('atSign', 19)}</span><input id="li-id" inputmode="email" placeholder="আপনার নম্বর বা ইমেইল লিখুন"></div>
+      <label>পাসওয়ার্ড</label><div class="field"><span class="f-ic">${icon('lock', 19)}</span><input id="li-pass" class="has-toggle" type="password" placeholder="আপনার পাসওয়ার্ড লিখুন"><button type="button" class="f-toggle" id="li-toggle">দেখুন</button></div>
       <p class="forgot-row"><a href="#" id="li-forgot">পাসওয়ার্ড ভুলে গেছেন?</a></p>
+      <div id="li-err"></div>
+      <button class="btn mt" id="li-btn">লগইন করুন <span class="btn-arrow">→</span></button>
+      <div class="auth-divider"><span>অ্যাকাউন্ট সহায়তা</span></div>
+      <button class="btn ghost" id="li-help">${icon('help', 19)}লগইন করতে সমস্যা হচ্ছে?</button>
       ${!hasAccount ? '<p class="center mt muted">এখনো কোনো অ্যাকাউন্ট নেই — <a href="#" id="li-reg">প্রথম অ্যাকাউন্ট (প্রধান পরিচালক) তৈরি করুন</a></p>' : ''}
     ` : mode === 'register' ? `
       <h2>প্রধান পরিচালকের অ্যাকাউন্ট</h2>
@@ -113,6 +122,11 @@ function authScreen(mode, data = {}) {
       <p class="center mt"><a href="#" id="rs-back">লগইনে ফিরুন</a></p>
     `}
   </div>
+  <div class="auth-foot">
+    <span class="af-status"><span class="af-dot"></span>সিস্টেম সচল</span>
+    <span>সহায়তা প্রয়োজন?</span>
+    <span class="logo-tile sm">${icon('mosque', 20)}</span>
+  </div>
   </div>`;
   const errBox = id => { const e = $(id); return m => { e.innerHTML = `<div class="err">${esc(m)}</div>`; }; };
   if (mode === 'login') {
@@ -123,6 +137,14 @@ function authScreen(mode, data = {}) {
       } catch (e) { errBox('#li-err')(e.message); }
     };
     $('#li-forgot').onclick = e => { e.preventDefault(); authScreen('reset', data); };
+    $('#li-help').onclick = () => authScreen('reset', data);
+    const pwField = $('#li-pass'), pwToggle = $('#li-toggle');
+    pwToggle.onclick = () => {
+      const show = pwField.type === 'password';
+      pwField.type = show ? 'text' : 'password';
+      pwToggle.textContent = show ? 'লুকান' : 'দেখুন';
+      pwField.focus();
+    };
     const reg = $('#li-reg'); if (reg) reg.onclick = e => { e.preventDefault(); authScreen('register', data); };
   } else if (mode === 'register') {
     $('#rg-btn').onclick = async () => {
