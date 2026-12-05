@@ -46,14 +46,15 @@ let pgSaveQueued = false;
 
 function emptyDb() {
   return {
-    settings: { name: '', type: '', address: '' },
-    accounts: [],   // {id,name,identifier,kind:'mobile'|'email',passHash,salt,role:'admin'|'teacher',designation,isActive,createdAt}
+    settings: { name: '', type: '', address: '' }, // legacy single-madrasa settings; kept only so old documents still load — live settings now live on each madrasa record
+    madrasas: [],   // {id,name,type,address,createdAt} — one tenant per madrasa; name/type/address are that madrasa's settings
+    accounts: [],   // {id,madrasaId,name,identifier,kind:'mobile'|'email',passHash,salt,role:'admin'|'teacher',designation,isActive,createdAt}
     sessions: [],   // {token,accountId,expiresAt}
-    classes: [],    // {id,name,section,shift,time,monthlyFee,capacity,teacherAccountId}
-    students: [],   // {id,name,guardian,phone,classId,monthlyFeeOverride,isActive,createdAt}
-    attendance: [], // {id,classId,date,marks:{studentId:'present'|'absent'|'leave'}}
-    bills: [],      // {id,studentId,classId,month,amount}
-    payments: [],   // {id,billId,amount,paidAt,byAccountId}
+    classes: [],    // {id,madrasaId,name,section,shift,time,monthlyFee,capacity,teacherAccountId}
+    students: [],   // {id,madrasaId,name,guardian,phone,classId,monthlyFeeOverride,isActive,createdAt}
+    attendance: [], // {id,madrasaId,classId,date,marks:{studentId:'present'|'absent'|'leave'}}
+    bills: [],      // {id,madrasaId,studentId,classId,month,amount}
+    payments: [],   // {id,madrasaId,billId,amount,paidAt,byAccountId}
     resets: []      // {id,accountId,codeHash,expiresAt,attempts}
   };
 }
@@ -118,8 +119,39 @@ async function initPg() {
   }
   fillDefaults();
 }
+// Multi-tenant migration: documents written before madrasas existed hold a
+// single implicit tenant — the legacy `settings` object and rows with no
+// madrasaId. Fold all of them into one default madrasa so existing accounts
+// and data keep working unchanged. Idempotent; returns true when it changed
+// anything (so the caller can persist).
+function migrateTenants() {
+  let changed = false;
+  const hasLegacyRows = db.accounts.length || db.classes.length || db.students.length ||
+    db.attendance.length || db.bills.length || db.payments.length ||
+    (db.settings && (db.settings.name || db.settings.type || db.settings.address));
+  if (!db.madrasas.length && hasLegacyRows) {
+    db.madrasas.push({
+      id: id(),
+      name: (db.settings && db.settings.name) || '',
+      type: (db.settings && db.settings.type) || '',
+      address: (db.settings && db.settings.address) || '',
+      createdAt: Date.now()
+    });
+    changed = true;
+  }
+  const fallback = db.madrasas[0];
+  if (fallback) {
+    for (const coll of ['accounts', 'classes', 'students', 'attendance', 'bills', 'payments']) {
+      for (const row of db[coll]) if (!row.madrasaId) { row.madrasaId = fallback.id; changed = true; }
+    }
+  }
+  return changed;
+}
 async function initDb() {
   if (USE_PG) await initPg(); else loadDb();
+  if (migrateTenants()) {
+    if (USE_PG) await pgPersist(); else saveDb();
+  }
 }
 // Lazy, shared database initialization. Standalone mode initializes before
 // listening; serverless mode (Vercel) initializes on the first API request,
@@ -201,21 +233,36 @@ function readBody(req) {
   });
 }
 function publicAccount(a) {
-  return { id: a.id, name: a.name, identifier: a.identifier, kind: a.kind, role: a.role, designation: a.designation || '', isActive: a.isActive };
+  return { id: a.id, madrasaId: a.madrasaId || null, name: a.name, identifier: a.identifier, kind: a.kind, role: a.role, designation: a.designation || '', isActive: a.isActive };
+}
+// Tenant scope always comes from the logged-in account, never from the client.
+function myMadrasa(account) {
+  return db.madrasas.find(m => m.id === account.madrasaId) || null;
+}
+function settingsOf(account) {
+  const m = myMadrasa(account);
+  return m ? { name: m.name || '', type: m.type || '', address: m.address || '' } : { name: '', type: '', address: '' };
 }
 function teacherClassIds(account) {
-  return db.classes.filter(c => c.teacherAccountId === account.id).map(c => c.id);
+  return db.classes.filter(c => c.madrasaId === account.madrasaId && c.teacherAccountId === account.id).map(c => c.id);
 }
 function canAccessClass(account, classId) {
-  if (account.role === 'admin') return true;
   const c = db.classes.find(x => x.id === classId);
-  return !!c && c.teacherAccountId === account.id;
+  if (!c || c.madrasaId !== account.madrasaId) return false;
+  if (account.role === 'admin') return true;
+  return c.teacherAccountId === account.id;
+}
+// A teacherAccountId is only honoured when it names a teacher of the same madrasa.
+function validTeacherId(account, teacherAccountId) {
+  if (!teacherAccountId) return null;
+  const t = db.accounts.find(a => a.id === teacherAccountId && a.role === 'teacher' && a.madrasaId === account.madrasaId);
+  return t ? t.id : null;
 }
 function billPaid(billId) {
   return db.payments.filter(p => p.billId === billId).reduce((s, p) => s + p.amount, 0);
 }
-function monthSummary(month, scopeClassIds) {
-  const bills = db.bills.filter(b => b.month === month && (!scopeClassIds || scopeClassIds.includes(b.classId)));
+function monthSummary(month, scopeClassIds, madrasaId) {
+  const bills = db.bills.filter(b => b.month === month && b.madrasaId === madrasaId && (!scopeClassIds || scopeClassIds.includes(b.classId)));
   let billed = 0, collected = 0, dueCount = 0;
   for (const b of bills) {
     billed += b.amount;
@@ -312,11 +359,19 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, hasAccount: db.accounts.length > 0, user: sess ? publicAccount(sess.account) : null, smtpConfigured: smtpConfigured() });
   }
   if (p === '/api/auth/register' && method === 'POST') {
-    if (db.accounts.length > 0) return err(res, 403, 'প্রথম অ্যাকাউন্ট তৈরি হয়ে গেছে। শিক্ষক অ্যাকাউন্ট শুধু প্রধান পরিচালক তৈরি করতে পারবেন।');
+    // Public registration always opens a NEW madrasa and makes the registrant
+    // its প্রধান পরিচালক. It never joins an existing madrasa — teacher
+    // accounts are still created by each madrasa's own admin only.
+    const madrasaName = String(body.madrasaName || '').trim();
+    if (!madrasaName) return err(res, 400, 'মাদ্রাসার নাম দিন।');
     const { identifier, kind } = normalizeIdentifier(body.identifier);
     if (!body.name || !identifier || !body.password || String(body.password).length < 6)
-      return err(res, 400, 'নাম, মোবাইল/Gmail এবং কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।');
-    const a = Object.assign({ id: id(), name: String(body.name).trim(), identifier, kind, role: 'admin', designation: 'প্রধান পরিচালক', isActive: true, createdAt: Date.now() }, newAccountPassword(body.password));
+      return err(res, 400, 'পরিচালকের নাম, মোবাইল/Gmail এবং কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।');
+    if (db.accounts.some(x => x.identifier === identifier))
+      return err(res, 400, 'এই মোবাইল/Gmail দিয়ে আগেই একটি অ্যাকাউন্ট আছে। লগইন করুন, অথবা অন্য মোবাইল/Gmail ব্যবহার করুন।');
+    const m = { id: id(), name: madrasaName, type: '', address: '', createdAt: Date.now() };
+    db.madrasas.push(m);
+    const a = Object.assign({ id: id(), madrasaId: m.id, name: String(body.name).trim(), identifier, kind, role: 'admin', designation: 'প্রধান পরিচালক', isActive: true, createdAt: Date.now() }, newAccountPassword(body.password));
     db.accounts.push(a);
     const token = startSession(a);
     saveDb();
@@ -383,19 +438,21 @@ async function api(req, res, url) {
   if (needAuth()) return;
   const me = sess.account;
 
-  // ----- settings -----
-  if (p === '/api/settings' && method === 'GET') return send(res, 200, { ok: true, settings: db.settings });
+  // ----- settings (the caller's own madrasa record) -----
+  if (p === '/api/settings' && method === 'GET') return send(res, 200, { ok: true, settings: settingsOf(me) });
   if (p === '/api/settings' && method === 'PUT') {
     if (needAdmin()) return;
-    db.settings = { name: String(body.name || ''), type: String(body.type || ''), address: String(body.address || '') };
+    const m = myMadrasa(me);
+    if (!m) return err(res, 404, 'মাদ্রাসা পাওয়া যায়নি।');
+    m.name = String(body.name || ''); m.type = String(body.type || ''); m.address = String(body.address || '');
     saveDb();
-    return send(res, 200, { ok: true, settings: db.settings });
+    return send(res, 200, { ok: true, settings: settingsOf(me) });
   }
 
   // ----- teachers (admin) -----
   if (p === '/api/teachers' && method === 'GET') {
     if (needAdmin()) return;
-    return send(res, 200, { ok: true, teachers: db.accounts.filter(a => a.role === 'teacher').map(publicAccount) });
+    return send(res, 200, { ok: true, teachers: db.accounts.filter(a => a.role === 'teacher' && a.madrasaId === me.madrasaId).map(publicAccount) });
   }
   if (p === '/api/teachers' && method === 'POST') {
     if (needAdmin()) return;
@@ -403,7 +460,7 @@ async function api(req, res, url) {
     if (!body.name || !identifier || !body.password || String(body.password).length < 6)
       return err(res, 400, 'নাম, মোবাইল/Gmail এবং কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।');
     if (db.accounts.some(a => a.identifier === identifier)) return err(res, 400, 'এই মোবাইল/Gmail দিয়ে আগেই অ্যাকাউন্ট আছে।');
-    const a = Object.assign({ id: id(), name: String(body.name).trim(), identifier, kind, role: 'teacher', designation: String(body.designation || 'শিক্ষক'), isActive: true, createdAt: Date.now() }, newAccountPassword(body.password));
+    const a = Object.assign({ id: id(), madrasaId: me.madrasaId, name: String(body.name).trim(), identifier, kind, role: 'teacher', designation: String(body.designation || 'শিক্ষক'), isActive: true, createdAt: Date.now() }, newAccountPassword(body.password));
     db.accounts.push(a);
     saveDb();
     return send(res, 200, { ok: true, teacher: publicAccount(a) });
@@ -411,7 +468,7 @@ async function api(req, res, url) {
   const tm = p.match(/^\/api\/teachers\/([^/]+)(\/active|\/password)?$/);
   if (tm && method !== 'GET') {
     if (needAdmin()) return;
-    const a = db.accounts.find(x => x.id === tm[1] && x.role === 'teacher');
+    const a = db.accounts.find(x => x.id === tm[1] && x.role === 'teacher' && x.madrasaId === me.madrasaId);
     if (!a) return err(res, 404, 'শিক্ষক পাওয়া যায়নি।');
     if (tm[2] === '/active' && method === 'POST') {
       a.isActive = !!body.isActive;
@@ -434,7 +491,7 @@ async function api(req, res, url) {
 
   // ----- classes -----
   if (p === '/api/classes' && method === 'GET') {
-    let list = db.classes;
+    let list = db.classes.filter(c => c.madrasaId === me.madrasaId);
     if (me.role === 'teacher') list = list.filter(c => c.teacherAccountId === me.id);
     const out = list.map(c => Object.assign({}, c, {
       studentCount: db.students.filter(s => s.classId === c.id && s.isActive).length,
@@ -445,7 +502,7 @@ async function api(req, res, url) {
   if (p === '/api/classes' && method === 'POST') {
     if (needAdmin()) return;
     if (!body.name) return err(res, 400, 'শ্রেণির নাম দিন।');
-    const c = { id: id(), name: String(body.name).trim(), section: String(body.section || ''), shift: String(body.shift || ''), time: String(body.time || ''), monthlyFee: Number(body.monthlyFee) || 0, capacity: Number(body.capacity) || 0, teacherAccountId: body.teacherAccountId || null };
+    const c = { id: id(), madrasaId: me.madrasaId, name: String(body.name).trim(), section: String(body.section || ''), shift: String(body.shift || ''), time: String(body.time || ''), monthlyFee: Number(body.monthlyFee) || 0, capacity: Number(body.capacity) || 0, teacherAccountId: validTeacherId(me, body.teacherAccountId) };
     db.classes.push(c);
     saveDb();
     return send(res, 200, { ok: true, class: c });
@@ -453,18 +510,19 @@ async function api(req, res, url) {
   const cm = p.match(/^\/api\/classes\/([^/]+)$/);
   if (cm && method === 'PUT') {
     if (needAdmin()) return;
-    const c = db.classes.find(x => x.id === cm[1]);
+    const c = db.classes.find(x => x.id === cm[1] && x.madrasaId === me.madrasaId);
     if (!c) return err(res, 404, 'শ্রেণি পাওয়া যায়নি।');
     for (const k of ['name', 'section', 'shift', 'time']) if (body[k] !== undefined) c[k] = String(body[k]);
     if (body.monthlyFee !== undefined) c.monthlyFee = Number(body.monthlyFee) || 0;
     if (body.capacity !== undefined) c.capacity = Number(body.capacity) || 0;
-    if (body.teacherAccountId !== undefined) c.teacherAccountId = body.teacherAccountId || null;
+    if (body.teacherAccountId !== undefined) c.teacherAccountId = validTeacherId(me, body.teacherAccountId);
     saveDb();
     return send(res, 200, { ok: true, class: c });
   }
   if (cm && method === 'DELETE') {
     if (needAdmin()) return;
     const cid = cm[1];
+    if (!db.classes.some(x => x.id === cid && x.madrasaId === me.madrasaId)) return err(res, 404, 'শ্রেণি পাওয়া যায়নি।');
     const studentIds = db.students.filter(s => s.classId === cid).map(s => s.id);
     const billIds = db.bills.filter(b => b.classId === cid).map(b => b.id);
     db.payments = db.payments.filter(x => !billIds.includes(x.billId));
@@ -479,7 +537,7 @@ async function api(req, res, url) {
 
   // ----- students -----
   if (p === '/api/students' && method === 'GET') {
-    let list = db.students;
+    let list = db.students.filter(s => s.madrasaId === me.madrasaId);
     if (url.searchParams.get('classId')) list = list.filter(s => s.classId === url.searchParams.get('classId'));
     if (me.role === 'teacher') { const mine = teacherClassIds(me); list = list.filter(s => mine.includes(s.classId)); }
     return send(res, 200, { ok: true, students: list });
@@ -487,14 +545,14 @@ async function api(req, res, url) {
   if (p === '/api/students' && method === 'POST') {
     if (!body.name || !body.classId) return err(res, 400, 'শিক্ষার্থীর নাম ও শ্রেণি দিন।');
     if (!canAccessClass(me, body.classId)) return err(res, 403, 'এই শ্রেণিতে আপনার অনুমতি নেই।');
-    const s = { id: id(), name: String(body.name).trim(), guardian: String(body.guardian || ''), phone: String(body.phone || ''), classId: body.classId, monthlyFeeOverride: body.monthlyFeeOverride === '' || body.monthlyFeeOverride == null ? null : Number(body.monthlyFeeOverride), isActive: true, createdAt: Date.now() };
+    const s = { id: id(), madrasaId: me.madrasaId, name: String(body.name).trim(), guardian: String(body.guardian || ''), phone: String(body.phone || ''), classId: body.classId, monthlyFeeOverride: body.monthlyFeeOverride === '' || body.monthlyFeeOverride == null ? null : Number(body.monthlyFeeOverride), isActive: true, createdAt: Date.now() };
     db.students.push(s);
     saveDb();
     return send(res, 200, { ok: true, student: s });
   }
   const sm = p.match(/^\/api\/students\/([^/]+)$/);
   if (sm && method === 'PUT') {
-    const s = db.students.find(x => x.id === sm[1]);
+    const s = db.students.find(x => x.id === sm[1] && x.madrasaId === me.madrasaId);
     if (!s) return err(res, 404, 'শিক্ষার্থী পাওয়া যায়নি।');
     if (!canAccessClass(me, s.classId)) return err(res, 403, 'এই শ্রেণিতে আপনার অনুমতি নেই।');
     if (body.classId && body.classId !== s.classId && !canAccessClass(me, body.classId)) return err(res, 403, 'নতুন শ্রেণিতে আপনার অনুমতি নেই।');
@@ -505,7 +563,7 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, student: s });
   }
   if (sm && method === 'DELETE') {
-    const s = db.students.find(x => x.id === sm[1]);
+    const s = db.students.find(x => x.id === sm[1] && x.madrasaId === me.madrasaId);
     if (!s) return err(res, 404, 'শিক্ষার্থী পাওয়া যায়নি।');
     if (!canAccessClass(me, s.classId)) return err(res, 403, 'এই শ্রেণিতে আপনার অনুমতি নেই।');
     const billIds = db.bills.filter(b => b.studentId === s.id).map(b => b.id);
@@ -529,13 +587,13 @@ async function api(req, res, url) {
     if (!canAccessClass(me, body.classId)) return err(res, 403, 'এই শ্রেণিতে আপনার অনুমতি নেই।');
     if (!body.date || !body.marks) return err(res, 400, 'তারিখ ও হাজিরা দিন।');
     let rec = db.attendance.find(a => a.classId === body.classId && a.date === body.date);
-    if (rec) rec.marks = body.marks; else db.attendance.push({ id: id(), classId: body.classId, date: body.date, marks: body.marks });
+    if (rec) rec.marks = body.marks; else db.attendance.push({ id: id(), madrasaId: me.madrasaId, classId: body.classId, date: body.date, marks: body.marks });
     saveDb();
     return send(res, 200, { ok: true });
   }
   if (p === '/api/attendance/board' && method === 'GET') {
     const date = url.searchParams.get('date');
-    let classes = db.classes;
+    let classes = db.classes.filter(c => c.madrasaId === me.madrasaId);
     if (me.role === 'teacher') classes = classes.filter(c => c.teacherAccountId === me.id);
     const board = classes.map(c => {
       const rec = db.attendance.find(a => a.classId === c.id && a.date === date);
@@ -553,11 +611,11 @@ async function api(req, res, url) {
     const month = String(body.month || '');
     if (!/^\d{4}-\d{2}$/.test(month)) return err(res, 400, 'মাস ঠিকমতো দিন (YYYY-MM)।');
     let created = 0;
-    for (const s of db.students.filter(x => x.isActive)) {
+    for (const s of db.students.filter(x => x.isActive && x.madrasaId === me.madrasaId)) {
       if (db.bills.some(b => b.studentId === s.id && b.month === month)) continue;
       const cls = db.classes.find(c => c.id === s.classId);
       const amount = s.monthlyFeeOverride != null ? s.monthlyFeeOverride : (cls ? cls.monthlyFee : 0);
-      db.bills.push({ id: id(), studentId: s.id, classId: s.classId, month, amount });
+      db.bills.push({ id: id(), madrasaId: me.madrasaId, studentId: s.id, classId: s.classId, month, amount });
       created++;
     }
     saveDb();
@@ -566,8 +624,8 @@ async function api(req, res, url) {
   if (p === '/api/fees' && method === 'GET') {
     const month = url.searchParams.get('month');
     const scope = me.role === 'teacher' ? teacherClassIds(me) : null;
-    const summary = monthSummary(month, scope);
-    const bills = db.bills.filter(b => b.month === month && (!scope || scope.includes(b.classId))).map(b => {
+    const summary = monthSummary(month, scope, me.madrasaId);
+    const bills = db.bills.filter(b => b.month === month && b.madrasaId === me.madrasaId && (!scope || scope.includes(b.classId))).map(b => {
       const s = db.students.find(x => x.id === b.studentId);
       const c = db.classes.find(x => x.id === b.classId);
       const paid = billPaid(b.id);
@@ -577,11 +635,11 @@ async function api(req, res, url) {
   }
   if (p === '/api/payments' && method === 'POST') {
     const bill = db.bills.find(b => b.id === body.billId);
-    if (!bill) return err(res, 404, 'বিল পাওয়া যায়নি।');
+    if (!bill || bill.madrasaId !== me.madrasaId) return err(res, 404, 'বিল পাওয়া যায়নি।');
     if (!canAccessClass(me, bill.classId)) return err(res, 403, 'এই শ্রেণিতে আপনার অনুমতি নেই।');
     const amount = Number(body.amount) || 0;
     if (amount <= 0) return err(res, 400, 'টাকার পরিমাণ দিন।');
-    const pay = { id: id(), billId: bill.id, amount, paidAt: Date.now(), byAccountId: me.id };
+    const pay = { id: id(), madrasaId: me.madrasaId, billId: bill.id, amount, paidAt: Date.now(), byAccountId: me.id };
     db.payments.push(pay);
     saveDb();
     const paid = billPaid(bill.id);
@@ -590,6 +648,9 @@ async function api(req, res, url) {
   const pm = p.match(/^\/api\/payments\/([^/]+)$/);
   if (pm && method === 'DELETE') {
     if (needAdmin()) return;
+    const pay = db.payments.find(x => x.id === pm[1]);
+    const bill = pay && db.bills.find(b => b.id === pay.billId);
+    if (!pay || !bill || bill.madrasaId !== me.madrasaId) return err(res, 404, 'জমা পাওয়া যায়নি।');
     db.payments = db.payments.filter(x => x.id !== pm[1]);
     saveDb();
     return send(res, 200, { ok: true });
@@ -599,13 +660,13 @@ async function api(req, res, url) {
   if (p === '/api/dashboard' && method === 'GET') {
     const month = url.searchParams.get('month'), today = url.searchParams.get('today');
     const scope = me.role === 'teacher' ? teacherClassIds(me) : null;
-    const classes = db.classes.filter(c => !scope || scope.includes(c.id));
+    const classes = db.classes.filter(c => c.madrasaId === me.madrasaId && (!scope || scope.includes(c.id)));
     const att = classes.map(c => !!db.attendance.find(a => a.classId === c.id && a.date === today));
     return send(res, 200, {
-      ok: true, settings: db.settings,
+      ok: true, settings: settingsOf(me),
       classCount: classes.length,
-      studentCount: db.students.filter(s => s.isActive && (!scope || scope.includes(s.classId))).length,
-      fees: monthSummary(month, scope),
+      studentCount: db.students.filter(s => s.isActive && s.madrasaId === me.madrasaId && (!scope || scope.includes(s.classId))).length,
+      fees: monthSummary(month, scope, me.madrasaId),
       attendanceClassesDone: att.filter(Boolean).length,
       attendanceClassesTotal: classes.length
     });
@@ -613,7 +674,7 @@ async function api(req, res, url) {
   if (p === '/api/report' && method === 'GET') {
     const month = url.searchParams.get('month');
     const scope = me.role === 'teacher' ? teacherClassIds(me) : null;
-    const rows = db.classes.filter(c => !scope || scope.includes(c.id)).map(c => {
+    const rows = db.classes.filter(c => c.madrasaId === me.madrasaId && (!scope || scope.includes(c.id))).map(c => {
       const bills = db.bills.filter(b => b.classId === c.id && b.month === month);
       let billed = 0, collected = 0;
       for (const b of bills) { billed += b.amount; collected += billPaid(b.id); }

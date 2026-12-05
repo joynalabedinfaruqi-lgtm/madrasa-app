@@ -116,11 +116,12 @@ function authScreen(mode, data = {}) {
       <button class="btn mt" id="li-btn">লগইন করুন <span class="btn-arrow">→</span></button>
       <div class="auth-divider"><span>অ্যাকাউন্ট সহায়তা</span></div>
       <button class="btn ghost" id="li-help">${icon('help', 19)}লগইন করতে সমস্যা হচ্ছে?</button>
-      ${!hasAccount ? '<p class="center mt muted">এখনো কোনো অ্যাকাউন্ট নেই — <a href="#" id="li-reg">প্রথম অ্যাকাউন্ট (প্রধান পরিচালক) তৈরি করুন</a></p>' : ''}
+      <p class="center mt muted">নতুন মাদ্রাসা? <a href="#" id="li-reg">নতুন মাদ্রাসার অ্যাকাউন্ট খুলুন</a></p>
     ` : mode === 'register' ? `
-      <h2>প্রধান পরিচালকের অ্যাকাউন্ট</h2>
-      <p class="muted">এই প্রথম অ্যাকাউন্টটাই হবে প্রধান পরিচালক (অ্যাডমিন)। এরপর সব শিক্ষক অ্যাকাউন্ট তিনিই তৈরি করবেন।</p>
-      <label>আপনার নাম</label><input id="rg-name" placeholder="নাম">
+      <h2>নতুন মাদ্রাসার অ্যাকাউন্ট খুলুন</h2>
+      <p class="muted">আপনার মাদ্রাসার জন্য নতুন অ্যাকাউন্ট খুলুন। আপনিই হবেন এই মাদ্রাসার প্রধান পরিচালক (অ্যাডমিন) — প্রতিটি মাদ্রাসার তথ্য সম্পূর্ণ আলাদা থাকে। শিক্ষকদের অ্যাকাউন্ট পরে আপনি ভেতর থেকে তৈরি করবেন।</p>
+      <label>মাদ্রাসার নাম</label><input id="rg-madrasa" placeholder="মাদ্রাসার নাম">
+      <label>পরিচালকের নাম</label><input id="rg-name" placeholder="আপনার নাম">
       <label>মোবাইল নম্বর বা Gmail</label><input id="rg-id" placeholder="01XXXXXXXXX বা example@gmail.com">
       <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="rg-pass" type="password" placeholder="পাসওয়ার্ড">
       <div id="rg-err"></div>
@@ -166,7 +167,7 @@ function authScreen(mode, data = {}) {
   } else if (mode === 'register') {
     $('#rg-btn').onclick = async () => {
       try {
-        const j = await api('/api/auth/register', { method: 'POST', body: { name: $('#rg-name').value, identifier: $('#rg-id').value, password: $('#rg-pass').value } });
+        const j = await api('/api/auth/register', { method: 'POST', body: { madrasaName: $('#rg-madrasa').value, name: $('#rg-name').value, identifier: $('#rg-id').value, password: $('#rg-pass').value } });
         state.user = j.user; mainScreen();
       } catch (e) { errBox('#rg-err')(e.message); }
     };
